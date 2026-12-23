@@ -113,3 +113,52 @@ func TestRejectedBatch(t *testing.T) {
 	}
 	checkDay(t, s, morning, a.Unified, 0)
 }
+
+func TestStoreEarliest(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t, ":memory:", exampleRules())
+
+	// Empty store.
+	if got, ok, err := s.Earliest(ctx); err != nil || ok || !got.IsZero() {
+		t.Fatalf("empty: got (%v, %v, %v), want zero/false/nil", got, ok, err)
+	}
+
+	// Only Stop and anonymous BackgroundAudio rows do not count as foreground.
+	record(t, s,
+		event(-3600, -3540, a.Paused),
+		event(-3000, -2940, a.Locked),
+		event(-2400, -2340, a.BackgroundAudio),
+	)
+	if got, ok, err := s.Earliest(ctx); err != nil || ok || !got.IsZero() {
+		t.Fatalf("non-foreground only: got (%v, %v, %v), want zero/false/nil", got, ok, err)
+	}
+
+	// Foreground rows (Active, ForegroundVideo, Idle) return the earliest start_s in UTC.
+	record(t, s, event(600, 660, a.Active))
+	if got, ok, err := s.Earliest(ctx); err != nil || !ok || !got.Equal(at(600)) {
+		t.Fatalf("active: got (%v, %v, %v), want %v", got, ok, err, at(600))
+	}
+	record(t, s, event(300, 360, a.ForegroundVideo))
+	if got, ok, err := s.Earliest(ctx); err != nil || !ok || !got.Equal(at(300)) {
+		t.Fatalf("video: got (%v, %v, %v), want %v", got, ok, err, at(300))
+	}
+	record(t, s, event(120, 180, a.Idle))
+	if got, ok, err := s.Earliest(ctx); err != nil || !ok || !got.Equal(at(120)) {
+		t.Fatalf("idle: got (%v, %v, %v), want %v", got, ok, err, at(120))
+	}
+
+	// Canceled context is rejected before touching storage.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := s.Earliest(canceled); err != context.Canceled {
+		t.Fatalf("canceled: got %v, want context.Canceled", err)
+	}
+
+	// Closed store reports ErrClosed.
+	if err := s.CloseContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Earliest(ctx); err != a.ErrClosed {
+		t.Fatalf("closed: got %v, want ErrClosed", err)
+	}
+}

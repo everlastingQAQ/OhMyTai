@@ -607,3 +607,143 @@ func TestDismissNoticeRolePhasesAndParams(t *testing.T) {
 		t.Fatalf("stopping phase: %v", err)
 	}
 }
+
+func TestDaysRead121DayHistoryBeforeConsent(t *testing.T) {
+	cst := time.FixedZone("CST", 8*3600)
+	const consentAt = "2026-12-20T10:59:05+08:00"
+	dir := t.TempDir()
+
+	// Seed settings with consent.at on 2026-12-20 and a clean prior exit.
+	cfg := settings.Default()
+	cfg.Consent = settings.Consent{Granted: true, At: consentAt, TextVersion: settings.ConsentTextVersion}
+	cfg.Paused = true
+	cfg.Apps = []settings.App{{Exe: "editor.exe", Name: "Editor", Category: "Work"}}
+	if err := (settings.State{Dir: filepath.Join(dir, "state")}).WriteLastExit(settings.LastExit{Reason: "ok", At: consentAt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&settings.Store{Path: filepath.Join(dir, "settings.json")}).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 109 active historical days across 2026-08-25..2026-12-23 (121 calendar days).
+	st, err := activity.Open(filepath.Join(dir, "ohmytai.db"), activity.Rules{
+		Apps: map[string]activity.Rule{"Editor": {Category: activity.Work}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDay := time.Date(2026, 8, 25, 10, 0, 0, 0, cst)
+	var batch []activity.Event
+	wantDays := 0
+	for i := 0; i < 121; i++ {
+		if i%10 == 5 {
+			continue // leave 12 empty days -> 109 active days across 121-day span
+		}
+		start := firstDay.AddDate(0, 0, i)
+		batch = append(batch, activity.Event{Start: start, End: start.Add(15 * time.Minute), App: "Editor", State: activity.Active})
+		wantDays++
+	}
+	if err := st.Record(t.Context(), batch...); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CloseContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start full supervisor + hostapi + IPC stack with production ReadShare (300ms).
+	e := &env{t: t, dir: dir, feed: &feed{in: make(chan observe.Sample, 64)}, ui: ipc.NewMemListener(), ctl: ipc.NewMemListener(), res: make(chan supervisor.Result, 1)}
+	z := zone.Fixed(cst)
+	var api *API
+	d := supervisor.Deps{
+		DBPath:    filepath.Join(dir, "ohmytai.db"),
+		EnsureDir: func() error { return nil },
+		Lock:      func() (func() error, error) { return func() error { return nil }, nil },
+		Settings:  &settings.Store{Path: filepath.Join(dir, "settings.json")},
+		State:     settings.State{Dir: filepath.Join(dir, "state")},
+		Open:      activity.Open,
+		Start: func(ctx context.Context, s *activity.Store, c collector.Config) (*collector.Session, error) {
+			return collector.StartSource(ctx, s, e.feed, c.Paused)
+		},
+		Zone:      z,
+		Autostart: func(bool) error { return nil },
+		OnStatus:  func(s supervisor.Status) { api.OnStatus(s) },
+		OnChange:  func(c collector.Change, g uint64) { api.OnChange(c, g) },
+		T:         supervisor.DefaultTimings(),
+	}
+	e.sup = supervisor.New(d)
+	api = New(e.sup, z, &fakeUI{})
+	e.api = api
+	uiSrv := &ipc.Server{Kind: ipc.PipeUI, Build: "b", Epoch: "ep", Caps: Caps, Limits: ipc.UILimits(), Handler: api, Admit: api.Admit, Attach: api.Attach, Detach: api.Detach}
+	go uiSrv.Serve(e.ui)
+	go func() { e.res <- e.sup.Run() }()
+	t.Cleanup(func() {
+		e.sup.Stop()
+		select {
+		case <-e.res:
+		case <-time.After(5 * time.Second):
+		}
+		e.ui.Close()
+		e.ctl.Close()
+	})
+
+	e.waitPhase(supervisor.Paused)
+	ui := e.dial(ipc.RoleUI)
+
+	// status.get reports earliest history date while settings.json keeps consent.at intact.
+	rawStatus, ipcErr := ui.call(t, "status.get", nil)
+	if ipcErr != nil {
+		t.Fatal(ipcErr)
+	}
+	var gotStatus supervisor.Status
+	if err := json.Unmarshal(rawStatus, &gotStatus); err != nil {
+		t.Fatal(err)
+	}
+	if gotStatus.FirstDate != "2026-08-25" {
+		t.Fatalf("status.get firstDate = %q, want 2026-08-25", gotStatus.FirstDate)
+	}
+	lr, err := (&settings.Store{Path: filepath.Join(dir, "settings.json")}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lr.Settings.Consent.At != consentAt {
+		t.Fatalf("settings.json consent.at = %q, want %q", lr.Settings.Consent.At, consentAt)
+	}
+
+	// Read the full 121-day window via days.read, paging backwards on From just like the UI.
+	const from, to = "2026-08-25", "2026-12-23"
+	seen := map[string]int64{}
+	for end := to; end >= from; {
+		raw, ipcErr := ui.call(t, "days.read", map[string]any{"from": from, "to": end, "zoneRev": 1})
+		if ipcErr != nil {
+			t.Fatalf("days.read %s..%s: %v", from, end, ipcErr)
+		}
+		var part supervisor.DaysResult
+		if err := json.Unmarshal(raw, &part); err != nil {
+			t.Fatal(err)
+		}
+		if part.From < from || part.From > end {
+			t.Fatalf("invalid part.From=%q for %s..%s", part.From, from, end)
+		}
+		for _, day := range part.Days {
+			var sec int64
+			for r := range slices.Chunk(day.Runs, 3) {
+				sec += r[2]
+			}
+			seen[day.Date] = sec
+		}
+		if part.From == from {
+			break
+		}
+		prev, err := time.Parse(time.DateOnly, part.From)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end = prev.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	if len(seen) != wantDays {
+		t.Fatalf("got %d active days across 121-day span, want %d", len(seen), wantDays)
+	}
+	if seen["2026-08-25"] != 900 || seen["2026-12-19"] != 900 || seen["2026-12-23"] != 900 {
+		t.Fatalf("unexpected sample totals: aug25=%d dec19=%d dec23=%d", seen["2026-08-25"], seen["2026-12-19"], seen["2026-12-23"])
+	}
+}

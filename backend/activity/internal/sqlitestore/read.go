@@ -20,6 +20,42 @@ func (d *DB) Intersect(ctx context.Context, r span.Range) ([]span.Span, error) {
 	return rows, err
 }
 
+// EarliestForeground returns the earliest start_s among foreground spans
+// (kind IN (1, 2, 3): Idle, Video, Active), ignoring anonymous Silent (0)
+// and Stop (4) rows so non-usage records do not pull the earliest date back.
+// Because start_s is the INTEGER PRIMARY KEY, ORDER BY start_s ASC LIMIT 1
+// walks the primary B-tree from its left edge and stops at the first matching
+// row without a full table scan. Returns (0, false, nil) when none exist.
+func (d *DB) EarliestForeground(ctx context.Context) (int64, bool, error) {
+	var a Attempt
+	const q = `SELECT start_s, end_s, kind, stop_reason, app, domain, category
+		FROM spans WHERE kind IN (1, 2, 3) ORDER BY start_s ASC LIMIT 1`
+	rows, err := d.db.QueryContext(ctx, q)
+	if err != nil {
+		err = a.failure(ctx, err)
+		if a.Permanent() {
+			return 0, false, ErrPermanent
+		}
+		return 0, false, err
+	}
+	var start int64
+	var ok bool
+	if err := scan(ctx, rows, record.ErrInvalidHistory, func(v span.Span) {
+		start = v.Range().Start
+		ok = true
+	}); err != nil {
+		if rows.Err() != nil {
+			err = a.failure(ctx, rows.Err())
+			if a.Permanent() {
+				return 0, false, ErrPermanent
+			}
+			return 0, false, err
+		}
+		return 0, false, err
+	}
+	return start, ok, nil
+}
+
 type queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }

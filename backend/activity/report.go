@@ -93,6 +93,32 @@ func (s *Store) ReadDayVersioned(ctx context.Context, date time.Time) (DaySnapsh
 	return d, r.version, nil
 }
 
+// Earliest returns the UTC start time of the earliest foreground observation
+// (Active, ForegroundVideo, or Idle) in the store. Anonymous Silent and Stop
+// rows are ignored so non-usage records do not move the earliest date earlier.
+// When no foreground observation exists, ok is false and err is nil.
+func (s *Store) Earliest(ctx context.Context) (time.Time, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, false, err
+	}
+	if _, err := s.gate.enter(ctx, "read", nil); err != nil {
+		return time.Time{}, false, err
+	}
+	defer s.gate.leave(unchanged, true)
+	// Match versionedReader.Intersect: never interrupt an admitted SQLite step.
+	sec, ok, err := s.gate.db.EarliestForeground(context.Background())
+	if ctx.Err() != nil {
+		return time.Time{}, false, ctx.Err()
+	}
+	if err != nil {
+		return time.Time{}, false, publicError(err)
+	}
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(sec, 0).UTC(), true, nil
+}
+
 func readDay(ctx context.Context, r daily.Reader, date time.Time) (DaySnapshot, error) {
 	day, err := daily.Load(ctx, r, date, daily.DefaultIdle)
 	if err != nil {

@@ -205,5 +205,8 @@ func (r dayReader) day(ctx context.Context, date string) (dayview.Day, uint64, *
 		return fail(ipc.Unavailable(ph))
 	}
 	p := out.(pair)
+	if len(p.d.Snapshot.Unified.Timeline) > 0 {
+		s.noteEarliest(r.gen, p.d.Snapshot.Unified.Timeline[0].Start)
+	}
 	return p.d, p.v, catalog, nil
 }

@@ -1,10 +1,12 @@
 package supervisor
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"time"
 
+	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/settings"
 )
@@ -80,8 +82,11 @@ func (s *Supervisor) watch(gen uint64, sess *collector.Session) {
 			case ch, ok := <-days:
 				if !ok {
 					days = nil
-				} else if s.d.OnChange != nil {
-					s.d.OnChange(ch, gen)
+				} else {
+					s.maybeRefreshEarliest(gen, ch)
+					if s.d.OnChange != nil {
+						s.d.OnChange(ch, gen)
+					}
 				}
 			case _, ok := <-writes:
 				if !ok {
@@ -100,6 +105,49 @@ func (s *Supervisor) watch(gen uint64, sess *collector.Session) {
 		case <-s.stopBegan:
 		}
 	}()
+}
+
+// maybeRefreshEarliest keeps the cached earliest foreground timestamp up to
+// date if a late/historical batch commits before both the cached earliest time
+// and consent.at, or if the initial open-time probe was deferred by a transient
+// error. Normal forward recording exits on the lock-only fast path without
+// touching SQLite.
+func (s *Supervisor) maybeRefreshEarliest(gen uint64, ch collector.Change) {
+	// collector.Change pads Start backwards by activity.IdleLimit to cover
+	// cross-midnight idle deductions; the earliest event starts at Start+IdleLimit.
+	cand := ch.Start.Add(activity.IdleLimit)
+	s.mu.Lock()
+	if s.stopReq || gen != s.gen || s.store == nil || s.gate == nil {
+		s.mu.Unlock()
+		return
+	}
+	if !s.earliestUnknown {
+		if s.hasEarliest && !cand.Before(s.earliest) {
+			s.mu.Unlock()
+			return
+		}
+		if s.set.Consent.At != "" {
+			if at, err := time.Parse(time.RFC3339, s.set.Consent.At); err == nil && !cand.Before(at) {
+				s.mu.Unlock()
+				return
+			}
+		}
+	}
+	g, st := s.gate, s.store
+	s.mu.Unlock()
+	type res struct {
+		t  time.Time
+		ok bool
+	}
+	out, err := g.read(s.life, func(ctx context.Context) (any, error) {
+		t, ok, err := s.d.ReadEarliest(ctx, st)
+		return res{t, ok}, err
+	})
+	if err != nil {
+		return
+	}
+	r := out.(res)
+	s.recordEarliest(gen, r.t, r.ok, true)
 }
 
 func (s *Supervisor) publishWrite(sess *collector.Session, w collector.WriteState, final bool) {

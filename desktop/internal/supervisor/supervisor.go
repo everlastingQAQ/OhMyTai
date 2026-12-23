@@ -89,6 +89,9 @@ type Deps struct {
 	// ReadDay defaults to dayview.ReadDayVersioned; tests substitute a slow
 	// or uncancellable read (T-R2).
 	ReadDay func(ctx context.Context, st *activity.Store, date string, loc *time.Location) (dayview.Day, uint64, error)
+	// ReadEarliest defaults to (*activity.Store).Earliest; tests inject
+	// transient or fatal probe failures during open and write recovery.
+	ReadEarliest func(ctx context.Context, st *activity.Store) (time.Time, bool, error)
 	// OnChange receives every committed change, already mapped to dates by
 	// the caller. It must not block.
 	OnChange func(c collector.Change, storeGen uint64)
@@ -171,58 +174,64 @@ type ReadResult struct {
 }
 
 type event struct {
-	kind  string
-	gen   uint64
-	store *activity.Store
-	sess  *collector.Session
-	err   error
-	werr  error // close/wait detail
-	next  string
-	cmd   func()
-	grant *pendingGrant
+	kind            string
+	gen             uint64
+	store           *activity.Store
+	sess            *collector.Session
+	earliest        time.Time
+	hasEarliest     bool
+	earliestUnknown bool
+	err             error
+	werr            error // close/wait detail
+	next            string
+	cmd             func()
+	grant           *pendingGrant
 }
 
 // Supervisor is the background state machine.
 type Supervisor struct {
 	d Deps
 
-	mu            sync.Mutex
-	st            Status
-	set           settings.Settings
-	settingsReady bool // current preparation published a snapshot under the library lock
-	catalog       *registry
-	art           *artCache
-	icons         *iconStore
-	prefetch      *iconPrefetcher
-	discoveries   chan struct{}
-	store         *activity.Store
-	sess          *collector.Session
-	gate          *readGate
-	gen           uint64
-	release       func() error
-	lockHeld      bool
-	storageUnsafe bool // fail closed while a path check runs or after it fails
-	markerOwned   bool // prior evidence is untouched until prepare succeeds
-	unclean       bool
-	unsaved       bool
-	stopReq       bool
-	life          context.Context // every collector inherits this cancellation, including in-flight Start
-	cancel        context.CancelFunc
-	closeFailed   bool // sticky across *all* failed close paths
-	stopBegan     chan struct{}
-	stopOnce      sync.Once
-	busyOp        string // "", "prepare", "open", "close" — a helper owns the resources
-	retryFrom     string // "start" or "open"
-	srcFails      []time.Time
-	readStall     bool
-	observed      <-chan struct{}
-	totals        writeTotals
-	sourceFailed  bool
-	writeFailed   bool // a write failure was seen; exit reports it (README §2)
-	endSession    bool // WM_ENDSESSION: shorter read wait
-	exitMu        sync.Mutex
-	exitFinal     bool          // the final last-exit has been written
-	finished      chan struct{} // closed when stopSequence has returned
+	mu              sync.Mutex
+	st              Status
+	set             settings.Settings
+	settingsReady   bool // current preparation published a snapshot under the library lock
+	catalog         *registry
+	art             *artCache
+	icons           *iconStore
+	prefetch        *iconPrefetcher
+	discoveries     chan struct{}
+	store           *activity.Store
+	sess            *collector.Session
+	earliest        time.Time // cached earliest foreground start_s (UTC) for current store
+	hasEarliest     bool
+	earliestUnknown bool // open-time Earliest probe hit a transient error; retry on next commit
+	gate            *readGate
+	gen             uint64
+	release         func() error
+	lockHeld        bool
+	storageUnsafe   bool // fail closed while a path check runs or after it fails
+	markerOwned     bool // prior evidence is untouched until prepare succeeds
+	unclean         bool
+	unsaved         bool
+	stopReq         bool
+	life            context.Context // every collector inherits this cancellation, including in-flight Start
+	cancel          context.CancelFunc
+	closeFailed     bool // sticky across *all* failed close paths
+	stopBegan       chan struct{}
+	stopOnce        sync.Once
+	busyOp          string // "", "prepare", "open", "close" — a helper owns the resources
+	retryFrom       string // "start" or "open"
+	srcFails        []time.Time
+	readStall       bool
+	observed        <-chan struct{}
+	totals          writeTotals
+	sourceFailed    bool
+	writeFailed     bool // a write failure was seen; exit reports it (README §2)
+	endSession      bool // WM_ENDSESSION: shorter read wait
+	exitMu          sync.Mutex
+	exitFinal       bool          // the final last-exit has been written
+	finished        chan struct{} // closed when stopSequence has returned
 
 	events chan event
 }
@@ -234,6 +243,11 @@ func New(d Deps) *Supervisor {
 	}
 	if d.ReadDay == nil {
 		d.ReadDay = dayview.ReadDayVersioned
+	}
+	if d.ReadEarliest == nil {
+		d.ReadEarliest = func(ctx context.Context, st *activity.Store) (time.Time, bool, error) {
+			return st.Earliest(ctx)
+		}
 	}
 	if d.Logf == nil {
 		d.Logf = func(string, ...any) {}
@@ -676,19 +690,67 @@ func (s *Supervisor) applySettingsLocked(st *Status, set settings.Settings) {
 	st.Apps = len(set.Apps)
 	st.Paused = set.Paused
 	st.Sites = SitesView{Enabled: false, Available: false}
-	st.FirstDate = s.firstDate(set)
+	st.FirstDate = s.firstDateLocked(set)
 }
 
-func (s *Supervisor) firstDate(set settings.Settings) string {
-	if set.Consent.Granted && set.Consent.At != "" && s.d.Zone != nil {
+func (s *Supervisor) firstDateLocked(set settings.Settings) string {
+	if !set.Consent.Granted || s.d.Zone == nil {
+		return ""
+	}
+	loc, _ := s.d.Zone.Current()
+	var first string
+	if set.Consent.At != "" {
 		if at, err := time.Parse(time.RFC3339, set.Consent.At); err == nil {
-			loc, _ := s.d.Zone.Current()
 			if d, err := dayview.Today(at, loc); err == nil {
-				return d
+				first = d
 			}
 		}
 	}
-	return ""
+	if s.hasEarliest {
+		if d, err := dayview.Today(s.earliest, loc); err == nil && (first == "" || d < first) {
+			first = d
+		}
+	}
+	return first
+}
+
+// noteEarliest monotonically records an earlier foreground observation for
+// store generation gen and publishes status.changed if FirstDate moves earlier.
+func (s *Supervisor) noteEarliest(gen uint64, at time.Time) {
+	s.recordEarliest(gen, at, true, false)
+}
+
+// recordEarliest updates the cached earliest timestamp for store generation gen.
+// When resolved is true, the global Earliest query succeeded so earliestUnknown
+// is cleared even if no foreground row existed yet.
+func (s *Supervisor) recordEarliest(gen uint64, at time.Time, has, resolved bool) {
+	if has && at.IsZero() {
+		has = false
+	}
+	if has {
+		at = at.UTC()
+	}
+	s.mu.Lock()
+	if s.stopReq || gen != s.gen || s.store == nil {
+		s.mu.Unlock()
+		return
+	}
+	if resolved {
+		s.earliestUnknown = false
+	}
+	if has && (!s.hasEarliest || at.Before(s.earliest)) {
+		s.earliest, s.hasEarliest = at, true
+	}
+	first := s.firstDateLocked(s.set)
+	if s.st.FirstDate == first {
+		s.mu.Unlock()
+		return
+	}
+	s.st.FirstDate = first
+	s.bumpLocked()
+	st := s.st
+	s.mu.Unlock()
+	s.emit(st)
 }
 
 // Date boundaries and the first available local day must follow the same
@@ -699,7 +761,7 @@ func (s *Supervisor) zoneChanged() {
 	if s.d.Zone.Fallback() {
 		state = "fallback"
 	}
-	first := s.firstDate(s.set)
+	first := s.firstDateLocked(s.set)
 	if s.stopReq || (s.st.Zone == state && s.st.FirstDate == first) {
 		s.mu.Unlock()
 		return
@@ -776,7 +838,24 @@ func (s *Supervisor) beginOpen(grant *pendingGrant) bool {
 		if revoked() {
 			e.err = context.Canceled
 		} else {
-			e.sess, e.err = s.d.Start(s.life, st, cfg)
+			if st != nil {
+				t, ok, err := s.d.ReadEarliest(s.life, st)
+				switch {
+				case err == nil:
+					e.earliest, e.hasEarliest = t, ok
+				case revoked() || errors.Is(err, context.Canceled) || isFatalEarliestErr(err):
+					e.err = err
+				default:
+					// Transient probe errors (e.g. ErrBusy, transient ErrStorage)
+					// fall back to consent.at instead of blocking startup, and
+					// self-heal on the next committed write or store reopen.
+					e.earliestUnknown = true
+					s.d.Logf("earliest_probe_deferred code=%s", earliestErrCode(err))
+				}
+			}
+			if e.err == nil {
+				e.sess, e.err = s.d.Start(s.life, st, cfg)
+			}
 		}
 		if e.err != nil {
 			e.werr = closeStore(st, s.d.T.WaitStep)
@@ -857,6 +936,7 @@ func (s *Supervisor) onOpened(e event) {
 	s.gen++
 	gen := s.gen
 	s.store, s.sess = e.store, e.sess
+	s.earliest, s.hasEarliest, s.earliestUnknown = e.earliest, e.hasEarliest, e.earliestUnknown
 	s.gate = newGate(s.d.T.ReadBudget, s.d.T.ReadStall, func(on bool) { s.readStalled(gen, on) })
 	stopping = s.stopReq
 	if stopping {
@@ -875,6 +955,7 @@ func (s *Supervisor) onOpened(e event) {
 	s.update(func(st *Status) {
 		st.StoreGen = gen
 		st.Paused = paused
+		st.FirstDate = s.firstDateLocked(s.set)
 		st.Phase, st.Code = Recording, ""
 		if paused {
 			st.Phase = Paused
@@ -885,6 +966,28 @@ func (s *Supervisor) onOpened(e event) {
 }
 
 var errUnsafeStorage = errors.New("storage access unverified")
+
+func isFatalEarliestErr(err error) bool {
+	return errors.Is(err, activity.ErrIncompatible) ||
+		errors.Is(err, activity.ErrRecoveryNeeded) ||
+		errors.Is(err, activity.ErrReplaced) ||
+		errors.Is(err, activity.ErrUntrusted) ||
+		errors.Is(err, activity.ErrPermanent) ||
+		errors.Is(err, activity.ErrClosed) ||
+		errors.Is(err, activity.ErrCloseFailed) ||
+		errors.Is(err, activity.ErrFull)
+}
+
+func earliestErrCode(err error) string {
+	switch {
+	case errors.Is(err, activity.ErrBusy):
+		return "busy"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "storage"
+	}
+}
 
 func openFailure(err error) (code, phase string) {
 	switch {
@@ -1040,6 +1143,7 @@ func (s *Supervisor) onClosed(e event) {
 	s.busyOp = ""
 	stopping := s.stopReq
 	s.store, s.sess, s.gate, s.observed = nil, nil, nil, nil
+	s.earliest, s.hasEarliest, s.earliestUnknown = time.Time{}, false, false
 	if e.werr != nil {
 		s.closeFailed = true
 	}
@@ -1058,14 +1162,21 @@ func (s *Supervisor) onClosed(e event) {
 	if stopping {
 		return
 	}
+	setClosedPhase := func(phase, code string) {
+		s.update(func(st *Status) {
+			st.Phase, st.Code = phase, code
+			st.Stop = nil
+			st.FirstDate = s.firstDateLocked(s.set)
+		})
+	}
 	if failed {
 		// Close not proven: never reopen or hand over the lock in-process.
-		s.setPhase(StorageError, "close_failed")
+		setClosedPhase(StorageError, "close_failed")
 		return
 	}
 	switch e.next {
 	case "consent_needed":
-		s.setPhase(ConsentNeeded, "")
+		setClosedPhase(ConsentNeeded, "")
 	case "reopen":
 		s.beginOpen(nil)
 	default:
@@ -1076,7 +1187,7 @@ func (s *Supervisor) onClosed(e event) {
 		s.mu.Lock()
 		s.retryFrom = "open"
 		s.mu.Unlock()
-		s.setPhase(StorageError, code)
+		setClosedPhase(StorageError, code)
 	}
 }
 
