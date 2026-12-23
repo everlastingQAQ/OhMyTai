@@ -13,7 +13,8 @@ func InspectProcess(p Process) (Identity, Locator) {
 	return Classic(p.Exe, "", ""), p.Locator
 }
 
-func Interactive() bool                        { return true } // synthetic tests only
-func ReadArtwork(Identity, Locator) Artwork    { return Artwork{} }
-func PickFile(string) *Choice                  { return nil }
-func Choices(context.Context, string) []Choice { return []Choice{} }
+func Interactive() bool                         { return true } // synthetic tests only
+func ReadArtwork(Identity, Locator) Artwork     { return Artwork{} }
+func newSessionArtworkReader() (Reader, func()) { return ReadArtwork, func() {} }
+func PickFile(string) *Choice                   { return nil }
+func Choices(context.Context, string) []Choice  { return []Choice{} }

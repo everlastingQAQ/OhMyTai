@@ -30,6 +30,28 @@ func samplePNG(t *testing.T, r, g, b uint8) (raw []byte, b64 string) {
 	return raw, base64.StdEncoding.EncodeToString(raw)
 }
 
+func sampleSizedPNG(t *testing.T, width, height int) (raw []byte, b64 string) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	// Deterministic non-repeating pattern so PNG compression keeps the file > 20 KiB.
+	var x uint32 = 0x12345678
+	for i := 0; i < len(img.Pix); i += 4 {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		img.Pix[i] = byte(x)
+		img.Pix[i+1] = byte(x >> 8)
+		img.Pix[i+2] = byte(x >> 16)
+		img.Pix[i+3] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	raw = buf.Bytes()
+	return raw, base64.StdEncoding.EncodeToString(raw)
+}
+
 func TestValidatePNGAndKey(t *testing.T) {
 	raw, b64 := samplePNG(t, 10, 20, 30)
 	if !ValidatePNG(raw) {
@@ -38,6 +60,17 @@ func TestValidatePNGAndKey(t *testing.T) {
 	got, ok := DecodeIconPNG(b64)
 	if !ok || !bytes.Equal(got, raw) {
 		t.Fatal("DecodeIconPNG failed")
+	}
+	// Verify > 20 KiB and <= 48 KiB PNG is accepted under the 48 KiB ceiling.
+	midRaw, midB64 := sampleSizedPNG(t, 96, 96)
+	if len(midRaw) <= 20<<10 || len(midRaw) > MaxIconBytes {
+		t.Fatalf("unexpected 96x96 noisy PNG size: %d (want 20 KiB < n <= %d)", len(midRaw), MaxIconBytes)
+	}
+	if !ValidatePNG(midRaw) {
+		t.Fatalf("valid %d-byte PNG rejected", len(midRaw))
+	}
+	if decoded, ok := DecodeIconPNG(midB64); !ok || !bytes.Equal(decoded, midRaw) {
+		t.Fatal("DecodeIconPNG rejected valid 20..48 KiB PNG")
 	}
 	if ValidatePNG(nil) || ValidatePNG([]byte("not a png")) || ValidatePNG(append(bytes.Clone(pngMagic), []byte("bad")...)) {
 		t.Fatal("invalid PNG accepted")
@@ -82,6 +115,47 @@ func TestServeIconHelperProtocolAndBounds(t *testing.T) {
 		t.Fatalf("unexpected resp %+v", resp)
 	}
 
+	// Fallback request with PID==0 && Born==0 is accepted for both classic and package IDs.
+	for _, wantID := range []Identity{id, Package("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "")} {
+		out.Reset()
+		fbReq, _ := json.Marshal(helperReq{ID: wantID.ID, Exe: wantID.Exe})
+		_, midB64 := sampleSizedPNG(t, 96, 96)
+		code := ServeIconHelper(bytes.NewReader(append(fbReq, '\n')), &out, time.Second, func(want Identity, loc Locator) Artwork {
+			if want != wantID || loc != (Locator{}) {
+				t.Errorf("unexpected fallback args: %+v %+v", want, loc)
+			}
+			return Artwork{Label: "FallbackApp", PNG: midB64}
+		})
+		if code != 0 {
+			t.Fatalf("fallback exit code %d for %+v", code, wantID)
+		}
+		var fbResp Artwork
+		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &fbResp); err != nil {
+			t.Fatal(err)
+		}
+		if fbResp.Label != "FallbackApp" || fbResp.PNG != midB64 {
+			t.Fatalf("unexpected fallback resp len=%d label=%q", len(fbResp.PNG), fbResp.Label)
+		}
+	}
+
+	// Half-zero locators must be rejected.
+	for _, half := range []helperReq{
+		{ID: id.ID, Exe: id.Exe, PID: 42, Born: 0},
+		{ID: id.ID, Exe: id.Exe, PID: 0, Born: 99},
+	} {
+		out.Reset()
+		line, _ := json.Marshal(half)
+		if c := ServeIconHelper(bytes.NewReader(append(line, '\n')), &out, time.Second, nil); c == 0 {
+			t.Fatalf("half-zero locator accepted: %+v", half)
+		}
+	}
+
+	// Invalid identity with PID==0 must be rejected.
+	out.Reset()
+	if c := ServeIconHelper(strings.NewReader(`{"id":"bad","exe":"editor.exe","pid":0,"born":0}`+"\n"), &out, time.Second, nil); c == 0 {
+		t.Fatal("invalid fallback identity accepted")
+	}
+
 	// Oversized request line rejected.
 	out.Reset()
 	tooLong := bytes.Repeat([]byte("a"), maxHelperReqLine+10)
@@ -122,6 +196,9 @@ func TestHelperSubprocessEntry(t *testing.T) {
 	case "ok":
 		_, b64 := samplePNG(t, 1, 2, 3)
 		code := ServeIconHelper(os.Stdin, os.Stdout, 150*time.Millisecond, func(id Identity, loc Locator) Artwork {
+			if loc == (Locator{}) {
+				return Artwork{Label: "FallbackHelperApp", Hint: "Product · Maker", PNG: b64}
+			}
 			return Artwork{Label: "HelperApp", Hint: "Product · Maker", PNG: b64}
 		})
 		os.Exit(code)
@@ -253,6 +330,27 @@ func TestIconHelperClientLifecycle(t *testing.T) {
 			if got, transient := c.ReadWithStatus(id, loc); got != (Artwork{}) || transient {
 				t.Fatalf("%s: expected non-transient empty, got %+v transient=%v", mode, got, transient)
 			}
+		}
+	})
+
+	t.Run("fallback_zero_locator_and_half_zero_rejection", func(t *testing.T) {
+		c := newTestHelperClient(t, "ok", 2*time.Second)
+		// Half-zero locators are rejected locally without spawning the helper.
+		for _, badLoc := range []Locator{{PID: 100, Born: 0}, {PID: 0, Born: 200}} {
+			if got, transient := c.ReadWithStatus(id, badLoc); got != (Artwork{}) || transient {
+				t.Fatalf("badLoc %+v: got %+v transient=%v", badLoc, got, transient)
+			}
+		}
+		c.mu.Lock()
+		spawned := c.proc != nil
+		c.mu.Unlock()
+		if spawned {
+			t.Fatal("half-zero locator spawned helper")
+		}
+		// Zero locator uses fallback mode cleanly.
+		got, transient := c.ReadWithStatus(id, Locator{})
+		if transient || got.Label != "FallbackHelperApp" || got.PNG == "" {
+			t.Fatalf("fallback read: got=%+v transient=%v", got, transient)
 		}
 	})
 

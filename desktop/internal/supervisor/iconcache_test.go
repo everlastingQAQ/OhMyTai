@@ -511,3 +511,106 @@ func TestIconPrefetchBrokenDirDegradesSilentlyAndFailedCooldown(t *testing.T) {
 	}
 	l.close()
 }
+
+func TestIconPrefetchTransientShortCooldown(t *testing.T) {
+	transID := appid.Classic("transient.exe", "Co", "Transient")
+	permID := appid.Classic("perm.exe", "Co", "Perm")
+	raw, b64 := makeTestIconPNG(t, 60, 120, 180)
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		curTime = curTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	var transCalls, permCalls atomic.Int32
+	transDone := make(chan struct{}, 4)
+	permDone := make(chan struct{}, 4)
+
+	l := newLab(t, "", func(d *Deps) {
+		d.IconPrefetchDelay = 15 * time.Millisecond
+		d.ReadArtworkStatus = func(want appid.Identity, loc appid.Locator) (appid.Artwork, bool) {
+			switch want.ID {
+			case transID.ID:
+				n := transCalls.Add(1)
+				select {
+				case transDone <- struct{}{}:
+				default:
+				}
+				if n == 1 {
+					return appid.Artwork{}, true // transient failure -> 15s cooldown
+				}
+				return appid.Artwork{PNG: b64}, false
+			case permID.ID:
+				permCalls.Add(1)
+				select {
+				case permDone <- struct{}{}:
+				default:
+				}
+				return appid.Artwork{}, false // confirmed empty -> 10m cooldown
+			default:
+				return appid.Artwork{}, false
+			}
+		}
+	})
+	l.sup.prefetch.mu.Lock()
+	l.sup.prefetch.now = nowFn
+	l.sup.prefetch.mu.Unlock()
+
+	l.waitPhase(ConsentNeeded)
+	l.change(Patch{Scope: &ScopePatch{Mode: settings.Selected}})
+	l.policy("select", transID)
+	l.policy("select", permID)
+	l.grant()
+	l.ids[1] = transID
+	l.ids[2] = permID
+
+	// Trigger initial prefetch for both apps.
+	l.pushFrame(-1, 1, nil)
+	l.pushFrame(0, 1, nil)
+	select {
+	case <-transDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("transient prefetch did not run")
+	}
+	l.pushFrame(1, 2, nil)
+	select {
+	case <-permDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("permanent prefetch did not run")
+	}
+	// Wait briefly for markFailed to record.
+	time.Sleep(30 * time.Millisecond)
+
+	// At +10s: neither should retry yet.
+	advance(10 * time.Second)
+	l.pushFrame(2, 1, nil)
+	l.pushFrame(3, 2, nil)
+	time.Sleep(45 * time.Millisecond)
+	if transCalls.Load() != 1 || permCalls.Load() != 1 {
+		t.Fatalf("retried too early at +10s: trans=%d perm=%d", transCalls.Load(), permCalls.Load())
+	}
+
+	// At +16s (past 15s transient cooldown, well before 10m permanent cooldown):
+	// expire artCache entry so helper is actually invoked on retry.
+	advance(6 * time.Second)
+	l.sup.art.clear()
+	l.pushFrame(4, 1, nil)
+	l.pushFrame(5, 2, nil)
+	waitFileBytes(t, filepath.Join(l.dir, "icons", transID.ID+".png"), raw, 2*time.Second)
+	time.Sleep(45 * time.Millisecond)
+	if transCalls.Load() != 2 {
+		t.Fatalf("transient failure did not retry after 15s: calls=%d", transCalls.Load())
+	}
+	if permCalls.Load() != 1 {
+		t.Fatalf("permanent failure retried during 10m cooldown: calls=%d", permCalls.Load())
+	}
+	l.close()
+}

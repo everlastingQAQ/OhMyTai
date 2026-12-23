@@ -7,11 +7,72 @@ import { icon } from '../ui/icons.ts';
 import { scene } from '../ui/scene.ts';
 import { notice, row, tabs, type AppsState } from './apps-view.ts';
 import { canStart, type Preferences, type Scope } from './catalog.ts';
+import type { AboutInfo } from './host.ts';
 
 const MODES: [Scope, string][] = [['automatic', '用到的都记'], ['selected', '只记选中的']];
+const SEMVER_BUILD = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+([0-9A-Za-z.-]+))?$/;
+const OS_ARCH = /^[a-z0-9_-]+\/[a-z0-9_-]+$/i;
+
+export interface AboutView {
+  info: AboutInfo | null;
+  canCopy: boolean;
+  canOpenDataDir: boolean;
+  canOpenLink: boolean;
+}
+
+function cleanBuild(raw: string | undefined): string {
+  if (typeof raw !== 'string') return 'dev';
+  const s = raw.trim();
+  if (!s || s.length > 128 || /[/\\\x00-\x1f\x7f]/.test(s)) return 'dev';
+  return s;
+}
+
+/** Formats build id for display (e.g. "0.2.0+0142e0c12345" -> "v0.2.0 · 0142e0c", fallback "dev"). */
+export function formatAboutVersion(raw: string | undefined): string {
+  const s = cleanBuild(raw);
+  const m = SEMVER_BUILD.exec(s);
+  if (!m) return s;
+  const ver = m[1]!;
+  const meta = m[2];
+  if (!meta) return `v${ver}`;
+  return `v${ver} · ${meta.length > 7 ? meta.slice(0, 7) : meta}`;
+}
+
+/** Formats copyable version text strictly without paths, usernames, or app names. */
+export function versionCopyText(info: AboutInfo | null | undefined): string {
+  const build = cleanBuild(info?.build);
+  const os = typeof info?.os === 'string' && OS_ARCH.test(info.os.trim()) ? info.os.trim() : '';
+  return os ? `OhMyTai ${build} (${os})` : `OhMyTai ${build}`;
+}
+
+function aboutSection(about: AboutView | null | undefined): HTMLElement | null {
+  if (!about || (!about.info && !about.canOpenDataDir && !about.canOpenLink)) return null;
+  const rows: HTMLElement[] = [];
+  if (about.info) {
+    rows.push(h('li', null, h('div', null,
+      h('span', { class: 'about-meta' }, h('span', null, '版本'), h('span', { class: 'about-ver' }, formatAboutVersion(about.info.build))),
+      about.canCopy ? h('div', { class: 'about-acts' },
+        h('button', { class: 'btn', 'data-dact': 'copy-version', 'data-fk': 'copy-version' }, '复制版本信息')) : null)));
+  }
+  if (about.canOpenDataDir) {
+    rows.push(h('li', null, h('div', null,
+      h('span', null, '数据目录'),
+      h('div', { class: 'about-acts' },
+        h('button', { class: 'btn', 'data-dact': 'open-data-dir', 'data-fk': 'open-data-dir' }, '打开数据目录')))));
+  }
+  if (about.canOpenLink) {
+    rows.push(h('li', null, h('div', null,
+      h('span', null, '更新与源码'),
+      h('div', { class: 'about-acts' },
+        h('button', { class: 'btn', 'data-dact': 'open-link', 'data-link': 'releases', 'data-fk': 'link:releases' }, '查看最新版本'),
+        h('button', { class: 'btn', 'data-dact': 'open-link', 'data-link': 'repo', 'data-fk': 'link:repo' }, '项目主页')))));
+  }
+  if (!rows.length) return null;
+  return h('section', { class: 'about', 'aria-labelledby': 'about-h' }, h('h2', { id: 'about-h' }, '关于'), h('ul', { class: 'sets' }, rows));
+}
 
 /** `on` and `off`: how many apps are recorded and how many are not. `looks`: the part about colours. */
-export function settingsPage(p: Preferences, on: number, off: number, locked: boolean, mismatch: boolean, looks: HTMLElement | null, why: string | null): HTMLElement {
+export function settingsPage(p: Preferences, on: number, off: number, locked: boolean, mismatch: boolean, looks: HTMLElement | null, why: string | null, about?: AboutView | null): HTMLElement {
   const chosen = p.mode === 'selected';
   return h('main', { class: 'settings', id: 'app' }, scene(null, h('h1', { class: 'unseen' }, '设置'), notice(why),
     h('div', { class: 'parts' }, h('section', { 'aria-labelledby': 'rec-h' }, h('h2', { id: 'rec-h' }, '记录'), h('ul', { class: 'sets' },
@@ -21,7 +82,7 @@ export function settingsPage(p: Preferences, on: number, off: number, locked: bo
       h('li', null, h('div', null, h('span', { id: 'mode-h' }, '记录范围'), h('div', { class: 'seg solid', role: 'group', 'aria-labelledby': 'mode-h' },
         MODES.map(([id, name]) => h('button', { 'data-dact': 'mode', 'data-mode': id, 'data-fk': `mode:${id}`, 'aria-pressed': String(p.mode === id), disabled: locked }, name))))),
       h('li', null, h('button', { 'data-dact': 'see', 'data-tab': chosen ? 'all' : 'off', 'data-fk': 'see' }, h('span', null, chosen ? '选中的应用' : '不记录的应用'), h('span', { class: 'go' }, chosen ? on : off, icon('right')))))), looks)),
-  h('div', { class: 'below' }));
+  h('div', { class: 'below' }, aboutSection(about)));
 }
 
 const list = (title: string, items: Child[]) => h('section', null, h('h2', null, title), h('ul', { class: 'facts' }, items.map((x) => h('li', null, x))));

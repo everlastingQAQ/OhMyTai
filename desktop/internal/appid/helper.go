@@ -20,14 +20,14 @@ import (
 
 const (
 	// MaxIconBytes caps every PNG accepted from the helper or read from icons/.
-	MaxIconBytes = 20 << 10
+	MaxIconBytes = 48 << 10
 	// DefaultHelperIdle is how long an idle --icon-helper stays alive before exiting.
 	DefaultHelperIdle = 8 * time.Second
 	// DefaultHelperTimeout bounds one icon helper round-trip.
 	DefaultHelperTimeout = 2 * time.Second
 
 	maxHelperReqLine  = 1024
-	maxHelperRespLine = 32 << 10
+	maxHelperRespLine = 72 << 10
 )
 
 var (
@@ -150,7 +150,9 @@ func ServeIconHelper(r io.Reader, w io.Writer, idle time.Duration, read Reader) 
 		idle = DefaultHelperIdle
 	}
 	if read == nil {
-		read = ReadArtwork
+		var cleanup func()
+		read, cleanup = newSessionArtworkReader()
+		defer cleanup()
 	}
 	type lineMsg struct {
 		line []byte
@@ -209,7 +211,7 @@ func ServeIconHelper(r io.Reader, w io.Writer, idle time.Duration, read Reader) 
 				return 1
 			}
 			id := Identity{ID: req.ID, Exe: req.Exe}
-			if !id.Valid() || req.PID == 0 || req.Born == 0 {
+			if !id.Valid() || (req.PID == 0) != (req.Born == 0) {
 				return 1
 			}
 			art := SanitizeArtwork(read(id, Locator{PID: req.PID, Born: req.Born}))
@@ -273,7 +275,7 @@ func (c *IconHelperClient) Read(id Identity, loc Locator) Artwork {
 // an empty result came from a transient failure (timeout, start/pipe error, or
 // client shutdown) rather than a normal empty response.
 func (c *IconHelperClient) ReadWithStatus(id Identity, loc Locator) (Artwork, bool) {
-	if c == nil || c.exe == "" || !id.Valid() || loc.PID == 0 || loc.Born == 0 {
+	if c == nil || c.exe == "" || !id.Valid() || (loc.PID == 0) != (loc.Born == 0) {
 		return Artwork{}, false
 	}
 	if c.closed.Load() {

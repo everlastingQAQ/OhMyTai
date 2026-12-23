@@ -4,6 +4,9 @@ package winutil
 
 import (
 	"errors"
+	"runtime"
+	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -83,11 +86,53 @@ func AllowForeground(pid uint32) {
 	}
 }
 
+const rpcEChangedMode = syscall.Errno(0x80010106)
+
+func shellOpen(target *uint16) bool {
+	verb, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return false
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// S_OK (0) and S_FALSE (1) acquire an apartment reference paired with
+	// CoUninitialize; RPC_E_CHANGED_MODE means COM is already initialized on
+	// this thread and must not be uninitialized.
+	coErr := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
+	if coErr == nil || coErr == syscall.Errno(1) {
+		defer windows.CoUninitialize()
+	} else if coErr != rpcEChangedMode {
+		return false
+	}
+	return windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL) == nil
+}
+
 // OpenURL asks the shell to open an https URL (user-initiated only).
-func OpenURL(url string) {
-	verb, _ := windows.UTF16PtrFromString("open")
-	u, _ := windows.UTF16PtrFromString(url)
-	_ = windows.ShellExecute(0, verb, u, nil, nil, windows.SW_SHOWNORMAL)
+func OpenURL(url string) bool {
+	if !strings.HasPrefix(url, "https://") {
+		return false
+	}
+	u, err := windows.UTF16PtrFromString(url)
+	if err != nil {
+		return false
+	}
+	return shellOpen(u)
+}
+
+// OpenDir asks the shell to open an existing, non-reparse local directory (user-initiated only).
+func OpenDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return false
+	}
+	attr, err := windows.GetFileAttributes(p)
+	if err != nil || attr&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return false
+	}
+	return shellOpen(p)
 }
 
 var _ = unsafe.Pointer(nil)

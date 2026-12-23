@@ -56,6 +56,8 @@ type HostService struct {
 	win     *atomic.Pointer[application.WebviewWindow]
 	image   string
 	sid     string
+	build   string
+	dataDir string
 	ready   atomic.Bool
 	listing atomic.Bool
 	dark    bool  // how the window looks; used on its own thread only
@@ -161,6 +163,34 @@ func (h *HostService) SetLook(l Look) bool {
 		}
 	})
 	return true
+}
+
+// About returns purely local version and platform details for the Settings page.
+func (h *HostService) About() AboutInfo {
+	return aboutInfo(h.build, h.dataDir)
+}
+
+// OpenDataDir opens this app's verified local data directory in Explorer.
+// It never accepts any path argument from the page.
+func (h *HostService) OpenDataDir() bool {
+	if h.dataDir == "" || h.sid == "" {
+		return false
+	}
+	done, err := paths.HoldRoot(paths.In(h.dataDir), h.sid)
+	if err != nil {
+		return false
+	}
+	defer done()
+	return winutil.OpenDir(h.dataDir)
+}
+
+// OpenLink opens an allowlisted project URL in the system browser.
+func (h *HostService) OpenLink(key string) bool {
+	u, ok := resolveLink(key)
+	if !ok {
+		return false
+	}
+	return winutil.OpenURL(u)
 }
 
 // Light carries the colour at the top of the page on into the title bar. The
@@ -328,7 +358,7 @@ func Run(o Options) int {
 		return ExitInitFailed
 	}
 	look := loadLook(layout.Look)
-	svc := &HostService{link: link, win: &winP, image: image, sid: sid, look: look, lookPath: layout.Look,
+	svc := &HostService{link: link, win: &winP, image: image, sid: sid, build: o.Build, dataDir: layout.Dir, look: look, lookPath: layout.Look,
 		dark: look.opensDark(time.Now(), w32.IsCurrentlyDarkMode)}
 	// step 5
 	app := application.New(application.Options{

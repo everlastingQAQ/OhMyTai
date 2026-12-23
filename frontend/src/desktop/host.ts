@@ -26,6 +26,9 @@ export interface ConnInfo extends Ref { state: 'connected' | 'disconnected' | 'm
 
 export interface HostEvent extends Ref { n: string; p: unknown }
 
+export interface AboutInfo { build: string; hasDataDir?: boolean; os?: string }
+export type AboutLinkKey = 'repo' | 'releases';
+
 /** What the window process offers the page (Wails binding or a test fake). */
 export interface Transport {
   call(method: string, params: unknown, signal: AbortSignal, ref: Ref): Promise<unknown>;
@@ -40,6 +43,12 @@ export interface Transport {
   light?(top: string, dark: boolean): void;
   /** Keeps how the window is to look from now on; false when that failed. */
   setLook?(look: SavedLook): Promise<boolean>;
+  /** Purely local build/platform metadata for 设置. */
+  about?(): Promise<AboutInfo | null>;
+  /** Opens this app's verified local data directory in Explorer. */
+  openDataDir?(): Promise<boolean>;
+  /** Opens an allowlisted project URL in the system browser. */
+  openLink?(key: AboutLinkKey): Promise<boolean>;
 }
 
 /** `pane`: the colour of the window before its page is there. */
@@ -124,6 +133,12 @@ export async function wailsTransport(): Promise<Transport> {
     async reconnect() { await by('Reconnect'); },
     light(top, dark) { by('Light', top, dark).catch(() => {}); },
     async setLook(look) { return (await by('SetLook', look)) === true; },
+    async about() {
+      const r = (await by('About')) as AboutInfo | null;
+      return r && typeof r.build === 'string' ? r : null;
+    },
+    async openDataDir() { return (await by('OpenDataDir')) === true; },
+    async openLink(key) { return (await by('OpenLink', key)) === true; },
   };
 }
 

@@ -9,6 +9,7 @@ import { nameError } from '../src/desktop/catalog.ts';
 import { Desktop, HostError, dateIn, type ConnInfo, type HostEvent, type Status, type Transport, type ZoneTable } from '../src/desktop/host.ts';
 import { banners } from '../src/desktop/panel.ts';
 import { Registry } from '../src/desktop/registry.ts';
+import { formatAboutVersion, settingsPage, versionCopyText } from '../src/desktop/settings-view.ts';
 
 // The 02-ipc §5.3 table: +08:00, 2026-12-18 10:00 = 1797559200.
 const TABLE: ZoneTable = {
@@ -802,8 +803,125 @@ test('book: splits fast cacheOnly batches (16) and slow live batches (2), priori
     book.want(['NewName']);
     for (let i = 0; i < 6; i++) await wait();
     assert.ok(book.icon('NewName')?.startsWith('data:image/png;base64,'), 'renamed queued app receives icon under new name');
+
+    // 48 KiB base64 threshold: > 20 KiB (27308 chars) and <= 65536 chars accepted; > 65536 chars rejected.
+    const bigOk = { id: `v${'2'.repeat(32)}`, exe: 'bigok.exe', name: 'BigOk', category: 'Work', policy: 'Standard', source: 'catalog' };
+    const bigTooMuch = { id: `v${'3'.repeat(32)}`, exe: 'bigbad.exe', name: 'BigBad', category: 'Work', policy: 'Standard', source: 'catalog' };
+    apps.push(bigOk, bigTooMuch);
+    settingsRev = 8;
+    setStatus(status(17, { settingsRev, apps: apps.length, paused: false, phase: 'recording' }));
+    f.send('status.changed', status(17, { settingsRev, apps: apps.length, paused: false, phase: 'recording' }));
+    await reg.load();
+    const png40k = 'iVBORw0KGgo' + 'A'.repeat(40_000 - 11);
+    const pngOver = 'iVBORw0KGgo' + 'A'.repeat(65_537 - 11);
+    f.handlers.set('apps.describe', (p) => {
+      const q = p as { keys: string[]; cacheOnly?: boolean };
+      if (!q.cacheOnly) return {};
+      return { [bigOk.id]: { png: png40k }, [bigTooMuch.id]: { png: pngOver } };
+    });
+    book.want(['BigOk', 'BigBad']);
+    for (let i = 0; i < 6; i++) await wait();
+    assert.equal(book.icon('BigOk'), `data:image/png;base64,${png40k}`, '40 KiB base64 PNG accepted under 48 KiB cap');
+    assert.equal(book.icon('BigBad'), null, 'PNG exceeding 48 KiB (65536 base64 chars) rejected');
   } finally {
     Date.now = origNow;
     book.stop();
+  }
+});
+
+test('Settings about: version formatting, copy privacy, and capability-gated rendering', () => {
+  // 1. Version formatting & safe degradation.
+  assert.equal(formatAboutVersion('0.2.0+0142e0c12345'), 'v0.2.0 · 0142e0c');
+  assert.equal(formatAboutVersion('v0.2.0+abc1234'), 'v0.2.0 · abc1234');
+  assert.equal(formatAboutVersion('0.2.0'), 'v0.2.0');
+  assert.equal(formatAboutVersion('0.2.0-rc.1+fedcba987654'), 'v0.2.0-rc.1 · fedcba9');
+  assert.equal(formatAboutVersion('dev'), 'dev');
+  assert.equal(formatAboutVersion(''), 'dev');
+  assert.equal(formatAboutVersion(undefined), 'dev');
+  assert.equal(formatAboutVersion('C:\\Users\\Alice\\OhMyTai'), 'dev');
+  assert.equal(formatAboutVersion('bad\nvalue'), 'dev');
+
+  // 2. Copy text strictly excludes paths, usernames, and invalid OS strings.
+  const secretPath = 'C:\\Users\\SecretUser\\AppData\\Local\\OhMyTai';
+  const copied = versionCopyText({ build: '0.2.0+0142e0c12345', hasDataDir: true, os: 'windows/amd64' });
+  assert.equal(copied, 'OhMyTai 0.2.0+0142e0c12345 (windows/amd64)');
+  assert.ok(!copied.includes('SecretUser') && !copied.includes('AppData') && !copied.includes('\\'));
+  assert.equal(versionCopyText({ build: '0.2.0+0142e0c12345', hasDataDir: true, os: secretPath }), 'OhMyTai 0.2.0+0142e0c12345');
+  assert.equal(versionCopyText({ build: '', os: '' }), 'OhMyTai dev');
+  assert.equal(versionCopyText(null), 'OhMyTai dev');
+
+  // 3. Minimal DOM harness to verify settingsPage capability gating and zero path exposure.
+  type StubEl = {
+    tag: string;
+    attrs: Record<string, string>;
+    children: (StubEl | string)[];
+    innerHTML: string;
+    content?: { firstElementChild: StubEl };
+    setAttribute(k: string, v: string): void;
+    appendChild(node: StubEl | string): StubEl | string;
+    append(...nodes: (StubEl | string)[]): void;
+    cloneNode(): StubEl;
+  };
+  const makeEl = (tag: string): StubEl => {
+    const el: StubEl = {
+      tag,
+      attrs: {},
+      children: [],
+      innerHTML: '',
+      setAttribute(k, v) { el.attrs[k] = v; },
+      appendChild(node) { el.children.push(node); return node; },
+      append(...nodes) { el.children.push(...nodes); },
+      cloneNode() { return makeEl(tag); },
+    };
+    if (tag === 'template') el.content = { firstElementChild: makeEl('svg') };
+    return el;
+  };
+  const walk = (n: StubEl | string, out: { dacts: string[]; links: string[]; text: string[] }) => {
+    if (typeof n === 'string') { out.text.push(n); return; }
+    if (n.attrs['data-dact']) out.dacts.push(n.attrs['data-dact']);
+    if (n.attrs['data-link']) out.links.push(n.attrs['data-link']);
+    for (const c of n.children) walk(c, out);
+  };
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElement: (tag: string) => makeEl(tag),
+    createTextNode: (s: string) => s,
+  };
+  try {
+    const prefs = {
+      version: 2, rev: 1, mode: 'automatic' as const, paused: false, autostart: false,
+      granted: true, consentVersion: 3, apps: [], categories: [],
+    };
+    // Full desktop capabilities: shows version, copy, open data dir, releases & repo links.
+    const full = settingsPage(prefs, 2, 0, false, false, null, null, {
+      info: { build: '0.2.0+0142e0c12345', hasDataDir: true, os: 'windows/amd64' },
+      canCopy: true, canOpenDataDir: true, canOpenLink: true,
+    }) as unknown as StubEl;
+    const fullOut = { dacts: [] as string[], links: [] as string[], text: [] as string[] };
+    walk(full, fullOut);
+    assert.ok(fullOut.text.includes('关于'));
+    assert.ok(fullOut.text.includes('v0.2.0 · 0142e0c'));
+    assert.ok(fullOut.dacts.includes('copy-version'));
+    assert.ok(fullOut.dacts.includes('open-data-dir'));
+    assert.deepEqual(fullOut.links, ['releases', 'repo']);
+    assert.ok(!fullOut.text.join(' ').includes('SecretUser'), 'local path must not render into DOM');
+
+    // Preview / stripped capabilities: hides unsupported buttons and omits section when all absent.
+    const previewOnlyVer = settingsPage(prefs, 2, 0, false, false, null, null, {
+      info: { build: 'dev' }, canCopy: false, canOpenDataDir: false, canOpenLink: false,
+    }) as unknown as StubEl;
+    const verOut = { dacts: [] as string[], links: [] as string[], text: [] as string[] };
+    walk(previewOnlyVer, verOut);
+    assert.ok(verOut.text.includes('dev'));
+    assert.ok(!verOut.dacts.includes('copy-version'));
+    assert.ok(!verOut.dacts.includes('open-data-dir'));
+    assert.equal(verOut.links.length, 0);
+
+    const noCaps = settingsPage(prefs, 2, 0, false, false, null, null, null) as unknown as StubEl;
+    const noneOut = { dacts: [] as string[], links: [] as string[], text: [] as string[] };
+    walk(noCaps, noneOut);
+    assert.ok(!noneOut.text.includes('关于'));
+  } finally {
+    (globalThis as { document?: unknown }).document = prevDoc;
   }
 });

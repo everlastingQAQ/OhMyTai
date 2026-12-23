@@ -114,8 +114,14 @@ func TestSlowArtworkCannotBlockOrOutliveScope(t *testing.T) {
 			defer release()
 			l := newLab(t, "", func(d *Deps) {
 				d.ReadArtwork = func(want appid.Identity, loc appid.Locator) appid.Artwork {
-					if want != id || loc.PID != 1 || loc.Born != 10 {
+					if want != id {
 						t.Error("wrong owner")
+					}
+					if loc == (appid.Locator{}) {
+						return appid.Artwork{}
+					}
+					if loc.PID != 1 || loc.Born != 10 {
+						t.Error("wrong locator")
 					}
 					close(started)
 					<-unblock
@@ -317,4 +323,156 @@ func TestArtworkCacheOnlyAndPartialSlowBatch(t *testing.T) {
 		t.Fatalf("transient helper failure should return retryable timeout: e=%+v v=%+v", e, v)
 	}
 	l.close()
+}
+
+func TestArtworkFallbackWhenNoLiveLocator(t *testing.T) {
+	allowedID := appid.Classic("offline.exe", "Co", "Offline")
+	excludedID := appid.Classic("secret.exe", "Co", "Secret")
+	pkgID := appid.Package("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "WindowsTerminal.exe")
+	rawAllowed, b64Allowed := makeTestIconPNG(t, 40, 140, 220)
+	rawPkg, b64Pkg := makeTestIconPNG(t, 80, 180, 90)
+
+	var calls atomic.Int32
+	l := newLab(t, "", func(d *Deps) {
+		d.ReadArtworkStatus = func(want appid.Identity, loc appid.Locator) (appid.Artwork, bool) {
+			calls.Add(1)
+			if loc != (appid.Locator{}) {
+				t.Errorf("expected zero fallback locator, got %+v", loc)
+			}
+			switch want.ID {
+			case allowedID.ID:
+				return appid.Artwork{Label: "FALLBACK-LABEL-MARK", Hint: "FALLBACK-HINT-MARK", PNG: b64Allowed}, false
+			case pkgID.ID:
+				return appid.Artwork{Label: "Terminal", PNG: b64Pkg}, false
+			default:
+				t.Errorf("unexpected fallback request for %+v", want)
+				return appid.Artwork{}, false
+			}
+		}
+	})
+	l.waitPhase(ConsentNeeded)
+	l.change(Patch{Scope: &ScopePatch{Mode: settings.Selected}})
+	l.policy("select", allowedID)
+	l.policy("select", pkgID)
+	l.policy("exclude", excludedID)
+	l.grant()
+	rev := l.view().Rev
+
+	// 1. Paused state must NEVER issue PID==0 fallback requests.
+	l.pause(true)
+	if got, e := l.sup.Artwork(t.Context(), l.view().Rev, []string{allowedID.ID, pkgID.ID}, false); e != nil || len(got) != 0 || calls.Load() != 0 {
+		t.Fatalf("paused state triggered fallback: e=%v calls=%d got=%+v", e, calls.Load(), got)
+	}
+	l.pause(false)
+	rev = l.view().Rev
+
+	// 2. cacheOnly=true must NEVER issue PID==0 fallback requests.
+	if got, e := l.sup.Artwork(t.Context(), rev, []string{allowedID.ID, pkgID.ID}, true); e != nil || len(got) != 0 || calls.Load() != 0 {
+		t.Fatalf("cacheOnly triggered fallback: e=%v calls=%d got=%+v", e, calls.Load(), got)
+	}
+
+	// 3. Slow Recording request falls back via PID==0 for allowed apps only; excluded app is skipped.
+	got, e := l.sup.Artwork(t.Context(), rev, []string{allowedID.ID, pkgID.ID, excludedID.ID}, false)
+	if e != nil || len(got) != 2 || got[allowedID.ID].PNG != b64Allowed || got[pkgID.ID].PNG != b64Pkg || calls.Load() != 2 {
+		t.Fatalf("fallback fetch failed: e=%v calls=%d got=%+v", e, calls.Load(), got)
+	}
+	if _, ok := got[excludedID.ID]; ok {
+		t.Fatal("excluded app returned artwork")
+	}
+	if b, err := os.ReadFile(filepath.Join(l.dir, "icons", allowedID.ID+".png")); err != nil || string(b) != string(rawAllowed) {
+		t.Fatalf("allowed fallback icon not persisted: err=%v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(l.dir, "icons", pkgID.ID+".png")); err != nil || string(b) != string(rawPkg) {
+		t.Fatalf("pkg fallback icon not persisted: err=%v", err)
+	}
+	// Label and Hint from fallback must never persist to disk.
+	checkMarkers(t, l.dir, "FALLBACK-LABEL-MARK", "FALLBACK-HINT-MARK")
+
+	// 4. Subsequent cacheOnly hit serves from memory/disk with 0 new helper calls.
+	got, e = l.sup.Artwork(t.Context(), rev, []string{allowedID.ID, pkgID.ID}, true)
+	if e != nil || got[allowedID.ID].PNG != b64Allowed || got[pkgID.ID].PNG != b64Pkg || calls.Load() != 2 {
+		t.Fatalf("post-fallback cacheOnly: e=%v calls=%d got=%+v", e, calls.Load(), got)
+	}
+	l.close()
+}
+
+func TestArtworkFallbackRevokedMidFlightNeverPersists(t *testing.T) {
+	for _, action := range []string{"exclude", "pause", "scope"} {
+		t.Run(action, func(t *testing.T) {
+			id := appid.Classic("race.exe", "Co", "Race")
+			_, b64 := makeTestIconPNG(t, 12, 99, 180)
+			started := make(chan struct{})
+			unblock := make(chan struct{})
+			release := sync.OnceFunc(func() { close(unblock) })
+			defer release()
+
+			l := newLab(t, "", func(d *Deps) {
+				d.ReadArtworkStatus = func(want appid.Identity, loc appid.Locator) (appid.Artwork, bool) {
+					if want != id || loc != (appid.Locator{}) {
+						t.Errorf("unexpected fallback args: %+v %+v", want, loc)
+					}
+					close(started)
+					<-unblock
+					return appid.Artwork{Label: "LateFallback", PNG: b64}, false
+				}
+			})
+			l.waitPhase(ConsentNeeded)
+			if action != "scope" {
+				l.change(Patch{Scope: &ScopePatch{Mode: settings.Selected}})
+				l.policy("select", id)
+			}
+			l.grant()
+			if action == "scope" {
+				// Seed an auto-discovered catalog app, then restart so r.locators is empty.
+				l.ids[1] = id
+				l.runAt(0, repeat(1, 60))
+				deadline := time.Now().Add(3 * time.Second)
+				for l.sup.Status().Apps != 1 {
+					if time.Now().After(deadline) {
+						t.Fatal("app not published")
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				l = restart(t, l)
+				// Re-attach blocking fallback reader on the restarted lab by clearing icons and testing on a fresh supervisor.
+				// Simpler: just delete any prefetched icon and replace l.sup.art.read.
+				_ = os.Remove(filepath.Join(l.dir, "icons", id.ID+".png"))
+				l.sup.art = newArtCacheWithStatus(func(want appid.Identity, loc appid.Locator) (appid.Artwork, bool) {
+					if want != id || loc != (appid.Locator{}) {
+						t.Errorf("unexpected fallback args: %+v %+v", want, loc)
+					}
+					close(started)
+					<-unblock
+					return appid.Artwork{Label: "LateFallback", PNG: b64}, false
+				})
+			}
+			rev := l.view().Rev
+			done := make(chan bool, 1)
+			go func() {
+				v, e := l.sup.Artwork(t.Context(), rev, []string{id.ID}, false)
+				done <- e != nil && len(v) == 0
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("fallback did not start")
+			}
+			switch action {
+			case "exclude":
+				l.policy("exclude", id)
+			case "pause":
+				l.pause(true)
+			case "scope":
+				l.change(Patch{Scope: &ScopePatch{Mode: settings.Selected}})
+			}
+			release()
+			if !<-done {
+				t.Fatalf("%s: late fallback result was delivered", action)
+			}
+			if _, err := os.Lstat(filepath.Join(l.dir, "icons", id.ID+".png")); !os.IsNotExist(err) {
+				t.Fatalf("%s: late fallback persisted icon: %v", action, err)
+			}
+			l.close()
+		})
+	}
 }

@@ -19,7 +19,8 @@ func ProcessImage(uint32) (string, error)         { return "", errPlatform }
 func Elevated() bool                              { return false }
 func MessageBox(title, text string, _ uint32) int { return IDOK }
 func AllowForeground(uint32)                      {}
-func OpenURL(string)                              {}
+func OpenURL(string) bool                         { return false }
+func OpenDir(string) bool                         { return false }
 func Pump(work func())                            { work() }
 func Drain()                                      {}
 func Windows(uint32) string                       { return "" }

@@ -16,6 +16,7 @@ const (
 	prefetchFreshLimit       = 512
 	prefetchFailedLimit      = 128
 	prefetchFailedTTL        = 10 * time.Minute
+	prefetchTransientTTL     = 15 * time.Second
 )
 
 // iconPrefetcher quietly warms icons/<key>.png for already-confirmed, allowed
@@ -382,7 +383,8 @@ func (p *iconPrefetcher) processOne(stop <-chan struct{}) bool {
 	}
 
 	ctx, cancel := context.WithTimeout(s.life, appid.DefaultHelperTimeout)
-	data, busy, _ := s.art.getWithStatus(ctx, src, epoch)
+	data, busy, transient := s.art.getWithStatus(ctx, src, epoch)
+	timedOut := ctx.Err() != nil && s.life.Err() == nil
 	cancel()
 	if busy {
 		return true
@@ -395,7 +397,11 @@ func (p *iconPrefetcher) processOne(stop <-chan struct{}) bool {
 	newRaw, valid := appid.DecodeIconPNG(data.PNG)
 	if !valid {
 		if s.life.Err() == nil && p.currentResetSeq() == startResetSeq {
-			p.markFailed(startResetSeq, src, p.now().Add(prefetchFailedTTL))
+			ttl := prefetchFailedTTL
+			if transient || timedOut {
+				ttl = prefetchTransientTTL
+			}
+			p.markFailed(startResetSeq, src, p.now().Add(ttl))
 		}
 		return true
 	}

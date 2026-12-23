@@ -250,10 +250,11 @@ func (s *Supervisor) Artwork(ctx context.Context, rev uint64, keys []string, cac
 		}
 	}
 	type artTarget struct {
-		reqKey    string
-		policyKey string
-		src       artSource
-		hasLoc    bool
+		reqKey      string
+		policyKey   string
+		src         artSource
+		hasLoc      bool
+		canFallback bool
 	}
 	var targets []artTarget
 	if ph == Recording && r != nil {
@@ -271,6 +272,11 @@ func (s *Supervisor) Artwork(ctx context.Context, rev uint64, keys []string, cac
 		if ph == Recording && r != nil {
 			if info, ok := r.locators[t.policyKey]; ok {
 				t.src, t.hasLoc = info, true
+			} else {
+				id := appid.Identity{ID: t.policyKey, Exe: row.Exe}
+				if id.Valid() && !(id.ID[0] != 'p' && appid.SharedHost(id.Exe)) {
+					t.src, t.canFallback = artSource{id: id}, true
+				}
 			}
 		}
 		targets = append(targets, t)
@@ -304,7 +310,7 @@ func (s *Supervisor) Artwork(ctx context.Context, rev uint64, keys []string, cac
 			continue
 		}
 		// Recording phase: prefer unexpired in-memory result (which carries Label/Hint too).
-		if t.hasLoc {
+		if t.hasLoc || t.canFallback {
 			if mem, ok := s.art.peek(t.src, epoch); ok && mem != (appid.Artwork{}) {
 				out[t.reqKey] = mem
 				continue
@@ -340,8 +346,8 @@ func (s *Supervisor) Artwork(ctx context.Context, rev uint64, keys []string, cac
 		if cacheOnly {
 			continue
 		}
-		// Disk miss: fetch on demand only if a live running process is known.
-		if !t.hasLoc {
+		// Disk miss: fetch on demand via live locator or helper-side fallback lookup.
+		if !t.hasLoc && !t.canFallback {
 			continue
 		}
 		callCtx := ctx

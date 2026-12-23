@@ -13,9 +13,9 @@ import type { Toast } from '../ui/toast.ts';
 import { appsPage, askWiden, found, list, PAGE, pickerDialog, tabOf, tabs, unread, waiting, type AppsState, type Picker, type Source, type Tab } from './apps-view.ts';
 import type { DesktopBook } from './book.ts';
 import { canStart, catalogKey, choices, matchKey, type Choice, type Patch, type PolicyAction, type Scope } from './catalog.ts';
-import { BETWEEN, ConsentTextVersion, type Desktop, type Ref, type Transport } from './host.ts';
+import { BETWEEN, ConsentTextVersion, type AboutInfo, type Desktop, type Ref, type Transport } from './host.ts';
 import type { Registry } from './registry.ts';
-import { consentPage, settingsPage } from './settings-view.ts';
+import { consentPage, settingsPage, versionCopyText, type AboutView } from './settings-view.ts';
 
 export type OwnPage = 'apps' | 'settings' | 'consent';
 const EDITABLE = new Set(['consent_needed', 'recording', 'paused', 'config_error']);
@@ -39,6 +39,22 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
   let week: AppsState['week'] = null, read = 0, patient = false, order: Place['order'] = null;
   let tab: Tab = 'all', query = '', limit = PAGE, later = 0;
   let picker: Picker | null = null, dialog: HTMLDialogElement | null = null;
+  let aboutInfo: AboutInfo | null = null, aboutLoaded = false;
+  const hasAbout = typeof t.about === 'function', canOpenDataDir = typeof t.openDataDir === 'function', canOpenLink = typeof t.openLink === 'function';
+  const currentAbout = (): AboutView | null => {
+    const canCopy = typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+    const openDir = canOpenDataDir && aboutInfo?.hasDataDir !== false;
+    if (!aboutInfo && !openDir && !canOpenLink) return null;
+    return { info: aboutInfo, canCopy, canOpenDataDir: openDir, canOpenLink };
+  };
+  function ensureAbout(): void {
+    if (!hasAbout || aboutLoaded) return;
+    aboutLoaded = true;
+    void t.about!().then(
+      (info) => { aboutInfo = info && typeof info.build === 'string' ? info : { build: 'dev' }; if (page === 'settings') refresh(); },
+      () => { aboutInfo = { build: 'dev' }; if (page === 'settings') refresh(); },
+    );
+  }
   /** What the shown page was drawn from, besides the settings. */
   let drawn = '';
   /** Where the page is to be scrolled to once it is there. */
@@ -93,7 +109,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     }
     if (page === 'apps') order ??= new Map(reg.prefs.apps.map((a) => [matchKey(a), week?.get(catalogKey(a.name)) ?? 0]));
     const v = state();
-    draw(page === 'apps' ? appsPage(v, notice) : page === 'settings' ? settingsPage(reg.prefs, tabs(v)[0]!.rows.length, tabs(v).at(-1)!.rows.length, locked(), d.status?.autostartState === 'mismatch', looks, notice) : consentPage(v, agreed, notice));
+    draw(page === 'apps' ? appsPage(v, notice) : page === 'settings' ? settingsPage(reg.prefs, tabs(v)[0]!.rows.length, tabs(v).at(-1)!.rows.length, locked(), d.status?.autostartState === 'mismatch', looks, notice, currentAbout()) : consentPage(v, agreed, notice));
     wantIcons();
   }
   /** What changed by itself waits for whatever is in the user's hand; a change being saved is what that was for. */
@@ -252,6 +268,35 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       root.querySelector<HTMLElement>(`#list li:nth-child(${n + 1}) button`)?.focus({ preventScroll: true });
       return;
     }
+    if (cmd === 'copy-version') {
+      const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+      if (clip && typeof clip.writeText === 'function') {
+        void clip.writeText(versionCopyText(aboutInfo)).then(
+          () => toast.say('已复制版本信息'),
+          () => toast.say('没复制上，再试一次'),
+        );
+      }
+      return;
+    }
+    if (cmd === 'open-data-dir') {
+      if (canOpenDataDir) {
+        void t.openDataDir!().then(
+          (ok) => { if (!ok) toast.say('没打开数据目录'); },
+          () => toast.say('没打开数据目录'),
+        );
+      }
+      return;
+    }
+    if (cmd === 'open-link') {
+      const key = el.dataset.link;
+      if (canOpenLink && (key === 'repo' || key === 'releases')) {
+        void t.openLink!(key).then(
+          (ok) => { if (!ok) toast.say('没打开链接'); },
+          () => toast.say('没打开链接'),
+        );
+      }
+      return;
+    }
     if (!ready()) return;
     switch (cmd) {
       case 'mode': setMode(el.dataset.mode as Scope); break;
@@ -332,6 +377,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       ref = { generation: conn.generation, epoch: conn.epoch };
       ({ tab, query, limit, order, focus: focusNext, scroll } = places.get(nav) ?? { ...FRESH, tab: first });
       reg.ensure();
+      if (next === 'settings') ensureAbout();
       render();
       if (next !== 'apps') return;
       const id = visit;

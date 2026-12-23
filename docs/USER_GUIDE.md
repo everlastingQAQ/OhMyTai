@@ -8,6 +8,12 @@
 
 - **系统要求**：Windows 10（1809 及以上）或 Windows 11，x64，普通交互式用户登录。以管理员权限运行或在会话 0 中启动会被拒绝。
 - **自安置机制**：下载发行包并用 `SHA256SUMS` 核对后，直接双击 `OhMyTai.exe`。程序会自动复制到 `%LOCALAPPDATA%\Programs\OhMyTai\OhMyTai.exe`，首次运行还会创建开始菜单快捷方式 `OhMyTai.lnk`。主窗口弹出“装好了，以后从开始菜单打开”提示后，即可删除原解压目录。
+- **SmartScreen 提示与 SHA-256 校验**：OhMyTai 为个人开源项目，暂未购买商业代码签名证书。首次运行可能触发 Windows SmartScreen 的“Windows 已保护你的电脑”提示，属未签名开源软件的正常现象。建议先用 PowerShell 核对下载文件与发行页 `SHA256SUMS` 一致，再点击 **“更多信息” → “仍要运行”**：
+
+```powershell
+# 在下载目录运行，比对输出与 SHA256SUMS 中的 OhMyTai.exe 哈希是否一致
+Get-FileHash .\OhMyTai.exe -Algorithm SHA256
+```
 - **WebView2 运行时**：主窗口依赖兼容的 Microsoft Edge WebView2 运行时（Windows 11 默认内置）。若 Windows 10 缺失运行时，程序会打开原生状态窗口并提供一键跳转微软官方下载页的按钮。**首次设置完成前，后台不会创建使用记录数据库，也不会开始采集。**
 - **单实例与多会话**：同一会话内由一个后台进程管理采集与托盘，主窗口按需启动、关闭即退出。多用户会话共用同一数据目录时，未拿到独占锁的一侧会进入待机状态（不记录），每 30 秒尝试接管并在接管后重新读取设置。
 
@@ -42,7 +48,7 @@
 - **应用与自定义分类**：
   - 在“应用”页或单个应用页可修改分类、重命名或设为“不再记录”（几秒内支持一键撤销，之后也可在“不记录”列表里随时“恢复”）。
   - 点击左侧 **“+ 新分类”** 可创建自定义分类（最多 64 个，名称最多 20 字）并自选颜色；修改分类或改名会按当前归属重新汇总历史展示，不改写原始数据库记录。
-  - 图标缓存：记录中允许记录的应用会在后台悄悄将重编码后的 PNG 图标缓存至 `icons\`（33 位纯哈希命名、单张 ≤ 20 KiB，超 14 天且应用运行时懒更新；排除应用时立即删除）。暂停时仅读已有缓存，不拉起取图子进程。
+  - 图标缓存：记录中允许记录的应用会在后台悄悄将重编码后的 PNG 图标缓存至 `icons\`（33 位纯哈希命名、单张 ≤ 48 KiB，超 14 天且应用运行时懒更新；排除应用时立即删除）。暂停时仅读已有缓存，不拉起取图子进程。
 - **外观**：默认随本地天色自动切换浅色/深色（按约北纬 34° 估算日出日落，不读取定位），也可在“设置 → 外观”改为跟随 Windows 深浅色，或固定白天/夜里并自选主题色调。
 
 ---
@@ -61,7 +67,7 @@
 
 ## 六、本机数据目录与退出码
 
-数据目录位于 `%LOCALAPPDATA%\OhMyTai\`，权限限定为当前用户与 SYSTEM：
+数据目录位于 `%LOCALAPPDATA%\OhMyTai\`，权限限定为当前用户与 SYSTEM。数据库为当前用户目录内的明文 SQLite 文件，不提供文件加密或同一账户内的进程隔离。
 
 | 相对路径 | 用途 |
 | --- | --- |
@@ -71,7 +77,7 @@
 | `look.json` | 外观与主题色选择（删除即恢复默认） |
 | `state\running.json`、`state\last-exit.json` | 运行标记与上次退出时间、状态码、匿名故障计数 |
 | `logs\background-<会话>.log` | 匿名运行日志（仅含时间、状态码、计数和窗口应答检查，**不含应用名称**；超过 1 MiB 自动轮转为 `.1`） |
-| `icons\<33位哈希>.png` | 允许记录应用的重编码 PNG 图标缓存（不含应用名与路径，单张 ≤ 20 KiB，排除即删） |
+| `icons\<33位哈希>.png` | 允许记录应用的重编码 PNG 图标缓存（不含应用名与路径，单张 ≤ 48 KiB，排除即删） |
 | `WebView2\` | 主窗口 WebView2 浏览器数据目录 |
 | `instance.lock` | 跨会话独占锁文件，请勿手动删除 |
 
@@ -108,7 +114,25 @@
 
 ### 彻底卸载
 
+OhMyTai 只会在当前用户下写入 4 个位置（不写入系统目录，无需管理员权限）：程序本体 `%LOCALAPPDATA%\Programs\OhMyTai\`、开始菜单快捷方式 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\OhMyTai.lnk`、可选开机自启项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `OhMyTai`，以及数据目录 `%LOCALAPPDATA%\OhMyTai\`。
+
+按以下 4 步即可彻底卸载：
+
 1. 如开启过开机启动，先在主窗口 **设置** 中关闭“开机启动”。
-2. 右键托盘选择 **“退出 OhMyTai”** 并确认所有相关进程已结束。
+2. 右键托盘选择 **“退出 OhMyTai”** 并确认所有相关进程已结束（若托盘不可见，可在主窗口打开时再次双击程序打开状态窗口退出）。
 3. 删除 `%LOCALAPPDATA%\Programs\OhMyTai\` 和开始菜单中的 `OhMyTai` 快捷方式（若未在设置中关闭自启，请同步删除注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `OhMyTai`）。
 4. 确认不再保留历史数据时，删除 `%LOCALAPPDATA%\OhMyTai\`。
+
+确认已退出程序后，也可以直接复制以下 PowerShell 命令执行清理：
+
+```powershell
+# 1. 移除开机自启项（如存在）
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OhMyTai' -ErrorAction SilentlyContinue
+
+# 2. 移除程序本体与开始菜单快捷方式
+Remove-Item -Path "$env:LOCALAPPDATA\Programs\OhMyTai" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OhMyTai.lnk" -Force -ErrorAction SilentlyContinue
+
+# 3. （可选）彻底删除所有本机历史记录、设置与缓存——不可恢复，请按需执行
+# Remove-Item -Path "$env:LOCALAPPDATA\OhMyTai" -Recurse -Force -ErrorAction SilentlyContinue
+```

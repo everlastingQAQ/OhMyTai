@@ -33,6 +33,7 @@ export interface DesktopBook extends AppBook {
 }
 
 const PNG = /^iVBORw0KGgo[A-Za-z0-9+/]+=*$/;
+const MAX_PNG_B64 = 65536; // 48 KiB raw PNG base64-encoded
 const FAST_BATCH = 16;
 const SLOW_BATCH = 2;
 /** An app that is not running has no icon to give; ask again after this long. */
@@ -128,7 +129,7 @@ export function createBook(d: Desktop, reg: Registry): DesktopBook {
       if (!Object.hasOwn(map, key)) continue;
       const art = (map as Record<string, { png?: unknown; label?: unknown; hint?: unknown } | null>)[key];
       const about = [art?.label, ...(validHint(art?.hint) ? art.hint.split(' · ') : [])].filter(validHint).filter((s, i, all) => s !== name && all.indexOf(s) === i).join(' · ');
-      const src = typeof art?.png === 'string' && art.png.length <= 27308 && PNG.test(art.png) ? `data:image/png;base64,${art.png}` : '';
+      const src = typeof art?.png === 'string' && art.png.length <= MAX_PNG_B64 && PNG.test(art.png) ? `data:image/png;base64,${art.png}` : '';
       if (!src && !about) continue;
       byKey.set(key, { src, about });
       byName.set(catalogKey(name), { src, about });

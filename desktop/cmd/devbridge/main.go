@@ -261,6 +261,17 @@ func main() {
 		defer lookMu.Unlock()
 		writeJSON(w, look)
 	})
+	mux.HandleFunc("GET /bridge/about", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"build": "0.2.0+devbridge0000", "hasDataDir": true, "os": "windows/amd64"})
+	})
+	mux.HandleFunc("POST /bridge/open-data-dir", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, true)
+	})
+	mux.HandleFunc("POST /bridge/open-link", func(w http.ResponseWriter, r *http.Request) {
+		var key string
+		_ = json.NewDecoder(r.Body).Decode(&key)
+		writeJSON(w, key == "repo" || key == "releases")
+	})
 	// test controls
 	mux.HandleFunc("POST /bridge/feed", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -377,6 +388,9 @@ export const Call = {
       case 'Reconnect': return post('/bridge/reconnect');
       case 'Light': return post('/bridge/light', args);
       case 'SetLook': return post('/bridge/look', args[0]);
+      case 'About': return fetch('/bridge/about').then((r) => r.json());
+      case 'OpenDataDir': return post('/bridge/open-data-dir');
+      case 'OpenLink': return post('/bridge/open-link', args[0]);
     }
     return Promise.reject(new Error('unknown method'));
   },
