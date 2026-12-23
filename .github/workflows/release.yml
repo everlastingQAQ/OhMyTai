@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    name: Windows native tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            backend/go.sum
+            desktop/go.sum
+
+      - name: Desktop Windows native tests
+        shell: pwsh
+        run: |
+          cd desktop
+          $env:GOWORK = "off"
+          $env:CGO_ENABLED = "0"
+          go test -count=1 ./internal/rest ./internal/winutil ./internal/paths ./internal/webview2 ./internal/launch
+
+      - name: Backend Windows collector tests
+        shell: pwsh
+        run: |
+          cd backend
+          $env:GOWORK = "off"
+          $env:CGO_ENABLED = "0"
+          go test -count=1 ./collector/internal/desktop
+
+  build:
+    name: Build & verify release deliverables
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            backend/go.sum
+            desktop/go.sum
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify release tag matches build.sh VERSION
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          build_ver="$(sed -n 's/^VERSION=//p' desktop/build/build.sh)"
+          tag_ver="${TAG#v}"
+          if [[ "$tag_ver" != "$build_ver" ]]; then
+            echo "Release tag version ($tag_ver) != desktop/build/build.sh VERSION ($build_ver)" >&2
+            exit 1
+          fi
+
+      - name: Reproducible cross-build with full tests and PE check
+        env:
+          OHMYTAI_TEST: "1"
+        run: |
+          bash desktop/build/build.sh repo "$PWD" "$GITHUB_SHA" "$RUNNER_TEMP/build-out"
+          (cd "$RUNNER_TEMP/build-out" && sha256sum -c SHA256SUMS)
+
+      - name: Assemble clean release assets only (no logs or work directory)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          cp "$RUNNER_TEMP/build-out/OhMyTai.exe" "$RUNNER_TEMP/release-assets/OhMyTai.exe"
+          cp "$RUNNER_TEMP/build-out/build-manifest.json" "$RUNNER_TEMP/release-assets/build-manifest.json"
+          cp "$RUNNER_TEMP/build-out/OhMyTai-src.zip" "$RUNNER_TEMP/release-assets/OhMyTai-src.zip"
+
+          PYTHONDONTWRITEBYTECODE=1 python3 -I - "$RUNNER_TEMP/build-out" "$RUNNER_TEMP/release-assets/OhMyTai-${TAG}-windows-amd64.zip" <<'EOF'
+          import os, sys, zipfile
+
+          src_dir, out_zip = sys.argv[1], sys.argv[2]
+          bundle = ["OhMyTai.exe", "LICENSE", "THIRD_PARTY_NOTICES.md", "USER_GUIDE.md"]
+          with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              for name in bundle:
+                  info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                  info.external_attr = 0o100644 << 16
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  with open(os.path.join(src_dir, name), "rb") as f:
+                      z.writestr(info, f.read())
+          EOF
+
+          (
+            cd "$RUNNER_TEMP/release-assets"
+            sha256sum \
+              "OhMyTai-${TAG}-windows-amd64.zip" \
+              "OhMyTai.exe" \
+              "OhMyTai-src.zip" \
+              "build-manifest.json" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Upload clean release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [test-windows, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Verify SHA256SUMS before publishing
+        run: |
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum -c SHA256SUMS
+          ls -lh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/release-assets/OhMyTai-${TAG}-windows-amd64.zip" \
+            "$RUNNER_TEMP/release-assets/OhMyTai.exe" \
+            "$RUNNER_TEMP/release-assets/OhMyTai-src.zip" \
+            "$RUNNER_TEMP/release-assets/build-manifest.json" \
+            "$RUNNER_TEMP/release-assets/SHA256SUMS" \
+            --title "OhMyTai ${TAG}" \
+            --generate-notes

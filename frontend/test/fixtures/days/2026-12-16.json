@@ -1,0 +1,43 @@
+{
+ "Unified": {
+  "Date": "2026-12-16",
+  "TotalSeconds": 0,
+  "HourlySeconds": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "CategorySeconds": {},
+  "Timeline": [],
+  "Ranking": []
+ },
+ "AppsRanking": null,
+ "Details": [
+  {
+   "Start": "2026-12-16T00:00:00+08:00",
+   "End": "2026-12-17T00:00:00+08:00",
+   "Reason": 11
+  }
+ ]
+}

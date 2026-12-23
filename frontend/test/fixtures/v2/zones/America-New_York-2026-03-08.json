@@ -1,0 +1,94 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "2026-03-08",
+      "TotalSeconds": 82800,
+      "HourlySeconds": [
+        3600,
+        3600,
+        0,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600
+      ],
+      "CategorySeconds": {
+        "work": 82800
+      },
+      "Timeline": [
+        {
+          "Start": "2026-03-08T00:00:00-05:00",
+          "End": "2026-03-09T00:00:00-04:00",
+          "App": "Editor",
+          "Domain": "",
+          "Category": "work"
+        }
+      ],
+      "Ranking": [
+        {
+          "Kind": "app",
+          "Name": "Editor",
+          "Seconds": 82800
+        }
+      ]
+    },
+    "AppsRanking": [
+      {
+        "Kind": "app",
+        "Name": "Editor",
+        "Seconds": 82800
+      }
+    ],
+    "Details": [
+      {
+        "Start": "2026-03-08T00:00:00-05:00",
+        "End": "2026-03-09T00:00:00-04:00",
+        "Reason": 6
+      }
+    ]
+  },
+  "Targets": [
+    {
+      "Kind": "app",
+      "Name": "Editor"
+    }
+  ],
+  "Keys": {
+    "Unified": [
+      0
+    ],
+    "Apps": [
+      0
+    ]
+  },
+  "Zone": [
+    {
+      "Start": 1772946000,
+      "End": 1772953200,
+      "Offset": -18000
+    },
+    {
+      "Start": 1772953200,
+      "End": 1773028800,
+      "Offset": -14400
+    }
+  ]
+}

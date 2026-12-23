@@ -1,0 +1,58 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "2025-03-09",
+      "TotalSeconds": 0,
+      "HourlySeconds": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "CategorySeconds": {},
+      "Timeline": [],
+      "Ranking": []
+    },
+    "AppsRanking": [],
+    "Details": [
+      {
+        "Start": "2025-03-09T01:00:00-04:00",
+        "End": "2025-03-10T00:00:00-04:00",
+        "Reason": 11
+      }
+    ]
+  },
+  "Targets": [],
+  "Keys": {
+    "Unified": [],
+    "Apps": []
+  },
+  "Zone": [
+    {
+      "Start": 1741496400,
+      "End": 1741579200,
+      "Offset": -14400
+    }
+  ]
+}

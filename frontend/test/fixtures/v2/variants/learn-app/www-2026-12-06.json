@@ -1,0 +1,117 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "2026-12-06",
+      "TotalSeconds": 1800,
+      "HourlySeconds": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1800,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "CategorySeconds": {
+        "study": 1800
+      },
+      "Timeline": [
+        {
+          "Start": "2026-12-06T09:00:00+08:00",
+          "End": "2026-12-06T09:10:00+08:00",
+          "App": "Blue Orbit",
+          "Domain": "learn.example",
+          "Category": "study"
+        },
+        {
+          "Start": "2026-12-06T09:10:00+08:00",
+          "End": "2026-12-06T09:30:00+08:00",
+          "App": "Blue Orbit",
+          "Domain": "www.learn.example",
+          "Category": "study"
+        }
+      ],
+      "Ranking": [
+        {
+          "Kind": "site",
+          "Name": "www.learn.example",
+          "Seconds": 1200
+        },
+        {
+          "Kind": "app",
+          "Name": "Blue Orbit",
+          "Seconds": 600
+        }
+      ]
+    },
+    "AppsRanking": [
+      {
+        "Kind": "app",
+        "Name": "Blue Orbit",
+        "Seconds": 1800
+      }
+    ],
+    "Details": [
+      {
+        "Start": "2026-12-06T00:00:00+08:00",
+        "End": "2026-12-06T09:00:00+08:00",
+        "Reason": 11
+      },
+      {
+        "Start": "2026-12-06T09:00:00+08:00",
+        "End": "2026-12-06T09:30:00+08:00",
+        "Reason": 6
+      },
+      {
+        "Start": "2026-12-06T09:30:00+08:00",
+        "End": "2026-12-07T00:00:00+08:00",
+        "Reason": 11
+      }
+    ]
+  },
+  "Targets": [
+    {
+      "Kind": "app",
+      "Name": "Blue Orbit"
+    },
+    {
+      "Kind": "site",
+      "Name": "www.learn.example"
+    }
+  ],
+  "Keys": {
+    "Unified": [
+      0,
+      1
+    ],
+    "Apps": [
+      0,
+      0
+    ]
+  },
+  "Zone": [
+    {
+      "Start": 1796486400,
+      "End": 1796572800,
+      "Offset": 28800
+    }
+  ]
+}

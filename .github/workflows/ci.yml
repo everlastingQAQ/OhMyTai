@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux tests, frontend & Windows cross-build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            backend/go.sum
+            desktop/go.sum
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Backend Go tests
+        run: |
+          cd backend
+          GOWORK=off CGO_ENABLED=0 go test -count=1 ./...
+
+      - name: Desktop Go tests and Windows production vet
+        run: |
+          cd desktop
+          GOWORK=off CGO_ENABLED=0 go test -count=1 ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags production ./...
+
+      - name: Check generated settings Unicode table
+        run: |
+          (cd desktop && GOWORK=off GOTOOLCHAIN=local go run -mod=readonly -buildvcs=false ./tools/genapptext > "$RUNNER_TEMP/app-text.generated.ts")
+          cmp "$RUNNER_TEMP/app-text.generated.ts" frontend/src/desktop/app-text.generated.ts
+
+      - name: Frontend typecheck, tests and build
+        run: |
+          cd frontend
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Reproducible Windows x64 cross-build and PE verification
+        env:
+          OHMYTAI_TEST: "1"
+        run: |
+          bash desktop/build/build.sh repo "$PWD" "$GITHUB_SHA" "$RUNNER_TEMP/ohmytai-out"
+          (cd "$RUNNER_TEMP/ohmytai-out" && sha256sum -c SHA256SUMS)
+
+  windows:
+    name: Windows native tests (linkname & platform guards)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            backend/go.sum
+            desktop/go.sum
+
+      - name: Desktop Windows native tests
+        shell: pwsh
+        run: |
+          cd desktop
+          $env:GOWORK = "off"
+          $env:CGO_ENABLED = "0"
+          go test -count=1 ./internal/rest ./internal/winutil ./internal/paths ./internal/webview2 ./internal/launch
+
+      - name: Backend Windows collector tests
+        shell: pwsh
+        run: |
+          cd backend
+          $env:GOWORK = "off"
+          $env:CGO_ENABLED = "0"
+          go test -count=1 ./collector/internal/desktop

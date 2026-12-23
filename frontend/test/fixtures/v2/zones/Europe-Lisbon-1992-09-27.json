@@ -1,0 +1,89 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "1992-09-27",
+      "TotalSeconds": 86400,
+      "HourlySeconds": [
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600,
+        3600
+      ],
+      "CategorySeconds": {
+        "work": 86400
+      },
+      "Timeline": [
+        {
+          "Start": "1992-09-27T00:00:00+01:00",
+          "End": "1992-09-28T00:00:00+01:00",
+          "App": "Editor",
+          "Domain": "",
+          "Category": "work"
+        }
+      ],
+      "Ranking": [
+        {
+          "Kind": "app",
+          "Name": "Editor",
+          "Seconds": 86400
+        }
+      ]
+    },
+    "AppsRanking": [
+      {
+        "Kind": "app",
+        "Name": "Editor",
+        "Seconds": 86400
+      }
+    ],
+    "Details": [
+      {
+        "Start": "1992-09-27T00:00:00+01:00",
+        "End": "1992-09-28T00:00:00+01:00",
+        "Reason": 6
+      }
+    ]
+  },
+  "Targets": [
+    {
+      "Kind": "app",
+      "Name": "Editor"
+    }
+  ],
+  "Keys": {
+    "Unified": [
+      0
+    ],
+    "Apps": [
+      0
+    ]
+  },
+  "Zone": [
+    {
+      "Start": 717548400,
+      "End": 717634800,
+      "Offset": 3600
+    }
+  ]
+}

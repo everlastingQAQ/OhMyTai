@@ -1,0 +1,149 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "2026-12-05",
+      "TotalSeconds": 1800,
+      "HourlySeconds": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1800,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "CategorySeconds": {
+        "study": 600,
+        "work": 1200
+      },
+      "Timeline": [
+        {
+          "Start": "2026-12-05T09:00:00+08:00",
+          "End": "2026-12-05T09:10:00+08:00",
+          "App": "Ａpp",
+          "Domain": "a.example",
+          "Category": "work"
+        },
+        {
+          "Start": "2026-12-05T09:10:00+08:00",
+          "End": "2026-12-05T09:20:00+08:00",
+          "App": "𝐀pp",
+          "Domain": "b.example",
+          "Category": "work"
+        },
+        {
+          "Start": "2026-12-05T09:20:00+08:00",
+          "End": "2026-12-05T09:30:00+08:00",
+          "App": "Reader",
+          "Domain": "b.example",
+          "Category": "study"
+        }
+      ],
+      "Ranking": [
+        {
+          "Kind": "site",
+          "Name": "b.example",
+          "Seconds": 1200
+        },
+        {
+          "Kind": "site",
+          "Name": "a.example",
+          "Seconds": 600
+        }
+      ]
+    },
+    "AppsRanking": [
+      {
+        "Kind": "app",
+        "Name": "Reader",
+        "Seconds": 600
+      },
+      {
+        "Kind": "app",
+        "Name": "Ａpp",
+        "Seconds": 600
+      },
+      {
+        "Kind": "app",
+        "Name": "𝐀pp",
+        "Seconds": 600
+      }
+    ],
+    "Details": [
+      {
+        "Start": "2026-12-05T00:00:00+08:00",
+        "End": "2026-12-05T09:00:00+08:00",
+        "Reason": 11
+      },
+      {
+        "Start": "2026-12-05T09:00:00+08:00",
+        "End": "2026-12-05T09:30:00+08:00",
+        "Reason": 6
+      },
+      {
+        "Start": "2026-12-05T09:30:00+08:00",
+        "End": "2026-12-06T00:00:00+08:00",
+        "Reason": 11
+      }
+    ]
+  },
+  "Targets": [
+    {
+      "Kind": "app",
+      "Name": "Reader"
+    },
+    {
+      "Kind": "app",
+      "Name": "Ａpp"
+    },
+    {
+      "Kind": "app",
+      "Name": "𝐀pp"
+    },
+    {
+      "Kind": "site",
+      "Name": "a.example"
+    },
+    {
+      "Kind": "site",
+      "Name": "b.example"
+    }
+  ],
+  "Keys": {
+    "Unified": [
+      3,
+      4,
+      4
+    ],
+    "Apps": [
+      1,
+      2,
+      0
+    ]
+  },
+  "Zone": [
+    {
+      "Start": 1796400000,
+      "End": 1796486400,
+      "Offset": 28800
+    }
+  ]
+}

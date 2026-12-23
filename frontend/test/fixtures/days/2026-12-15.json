@@ -1,0 +1,111 @@
+{
+ "Unified": {
+  "Date": "2026-12-15",
+  "TotalSeconds": 7200,
+  "HourlySeconds": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   3600,
+   3600,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "CategorySeconds": {
+   "<b>cat</b>": 3600,
+   "other": 1800,
+   "work": 1800
+  },
+  "Timeline": [
+   {
+    "Start": "2026-12-15T09:00:00+08:00",
+    "End": "2026-12-15T10:00:00+08:00",
+    "App": "<img src=x onerror=\"document.title='pwned'\">",
+    "Domain": "",
+    "Category": "<b>cat</b>"
+   },
+   {
+    "Start": "2026-12-15T10:00:00+08:00",
+    "End": "2026-12-15T10:30:00+08:00",
+    "App": "Surf",
+    "Domain": "‮exe.txt.example.com",
+    "Category": "other"
+   },
+   {
+    "Start": "2026-12-15T10:30:00+08:00",
+    "End": "2026-12-15T11:00:00+08:00",
+    "App": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "Domain": "",
+    "Category": "work"
+   }
+  ],
+  "Ranking": [
+   {
+    "Kind": "app",
+    "Name": "<img src=x onerror=\"document.title='pwned'\">",
+    "Seconds": 3600
+   },
+   {
+    "Kind": "app",
+    "Name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "Seconds": 1800
+   },
+   {
+    "Kind": "site",
+    "Name": "‮exe.txt.example.com",
+    "Seconds": 1800
+   }
+  ]
+ },
+ "AppsRanking": [
+  {
+   "Kind": "app",
+   "Name": "<img src=x onerror=\"document.title='pwned'\">",
+   "Seconds": 3600
+  },
+  {
+   "Kind": "app",
+   "Name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "Seconds": 1800
+  },
+  {
+   "Kind": "app",
+   "Name": "Surf",
+   "Seconds": 1800
+  }
+ ],
+ "Details": [
+  {
+   "Start": "2026-12-15T00:00:00+08:00",
+   "End": "2026-12-15T09:00:00+08:00",
+   "Reason": 11
+  },
+  {
+   "Start": "2026-12-15T09:00:00+08:00",
+   "End": "2026-12-15T11:00:00+08:00",
+   "Reason": 6
+  },
+  {
+   "Start": "2026-12-15T11:00:00+08:00",
+   "End": "2026-12-16T00:00:00+08:00",
+   "Reason": 11
+  }
+ ]
+}

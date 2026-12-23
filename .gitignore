@@ -1,0 +1,16 @@
+# Local activity data and SQLite sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Local Go builds and coverage
+/backend/demo
+*.exe
+*.test
+*.out
+
+.env
+.env.*

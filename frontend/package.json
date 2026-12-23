@@ -1,0 +1,25 @@
+{
+  "name": "ohmytai-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OhMyTai home view: static, offline, no runtime dependencies.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --experimental-strip-types \"test/**/*.test.ts\"",
+    "start": "npm run build && node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs",
+    "check-sample": "node --experimental-strip-types scripts/check-sample.ts",
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:desktop": "node scripts/desktop-e2e.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.0",
+    "typescript": "5.9.3"
+  }
+}

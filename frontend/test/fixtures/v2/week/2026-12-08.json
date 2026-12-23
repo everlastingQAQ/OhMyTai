@@ -1,0 +1,94 @@
+{
+  "Version": 2,
+  "Snapshot": {
+    "Unified": {
+      "Date": "2026-12-08",
+      "TotalSeconds": 1800,
+      "HourlySeconds": [
+        1800,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "CategorySeconds": {
+        "work": 1800
+      },
+      "Timeline": [
+        {
+          "Start": "2026-12-08T00:00:00+08:00",
+          "End": "2026-12-08T00:30:00+08:00",
+          "App": "Inkbird Lab",
+          "Domain": "",
+          "Category": "work"
+        }
+      ],
+      "Ranking": [
+        {
+          "Kind": "app",
+          "Name": "Inkbird Lab",
+          "Seconds": 1800
+        }
+      ]
+    },
+    "AppsRanking": [
+      {
+        "Kind": "app",
+        "Name": "Inkbird Lab",
+        "Seconds": 1800
+      }
+    ],
+    "Details": [
+      {
+        "Start": "2026-12-08T00:00:00+08:00",
+        "End": "2026-12-08T00:30:00+08:00",
+        "Reason": 6
+      },
+      {
+        "Start": "2026-12-08T00:30:00+08:00",
+        "End": "2026-12-09T00:00:00+08:00",
+        "Reason": 11
+      }
+    ]
+  },
+  "Targets": [
+    {
+      "Kind": "app",
+      "Name": "Inkbird Lab"
+    }
+  ],
+  "Keys": {
+    "Unified": [
+      0
+    ],
+    "Apps": [
+      0
+    ]
+  },
+  "Zone": [
+    {
+      "Start": 1796659200,
+      "End": 1796745600,
+      "Offset": 28800
+    }
+  ]
+}
