@@ -150,5 +150,6 @@ jobs:
             "$RUNNER_TEMP/release-assets/OhMyTai-src.zip" \
             "$RUNNER_TEMP/release-assets/build-manifest.json" \
             "$RUNNER_TEMP/release-assets/SHA256SUMS" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "OhMyTai ${TAG}" \
             --generate-notes

@@ -340,17 +340,20 @@ func idleSample(at time.Time, i int) observe.Sample {
 	return p
 }
 
-func (c *client) dayEvents() [][]string {
+type dayEvent struct {
+	DataRev uint64   `json:"dataRev"`
+	Dates   []string `json:"dates"`
+}
+
+func (c *client) dayEvents() []dayEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out [][]string
+	var out []dayEvent
 	for _, e := range c.evs {
 		if e.N == "day.changed" {
-			var p struct {
-				Dates []string `json:"dates"`
-			}
+			var p dayEvent
 			json.Unmarshal(e.P, &p)
-			out = append(out, p.Dates)
+			out = append(out, p)
 		}
 	}
 	return out
@@ -392,11 +395,24 @@ func TestMidnightIdleRefresh(t *testing.T) {
 		for i := -1; i <= n; i++ {
 			e.feed.in <- idleSample(at, i)
 		}
-		for len(e.feed.in) > 0 {
+		// Wait until every pre-trigger sample has been submitted and all full
+		// 15 s batches before the tail [00:01:45, 00:02:00) have committed
+		// (182 s on 2026-12-01 + 105 s on 2026-12-02 = 287 committed, with
+		// the remaining (n+1)-287 closed seconds buffered in the tail batch).
+		const preCommitted = 182 + 105
+		wantPending := n + 1 - preCommitted
+		settleDeadline := time.Now().Add(5 * time.Second)
+		for {
+			st := e.sup.Status()
+			if len(e.feed.in) == 0 && st.Write.Committed == preCommitted && st.Write.Pending == wantPending {
+				break
+			}
+			if time.Now().After(settleDeadline) {
+				t.Fatalf("n=%d: pre-trigger writes did not settle: feed=%d write=%+v", n, len(e.feed.in), st.Write)
+			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		time.Sleep(200 * time.Millisecond)
-		before := len(ui.dayEvents())
+		_, preRev := readTotal(t, ui, "2026-12-02", 1)
 		if n == 299 {
 			// The tail batch commits after 15 s; pause (a stop that keeps
 			// the 299 s of short idle) and let paused seconds fill it.
@@ -415,8 +431,8 @@ func TestMidnightIdleRefresh(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		var both bool
 		for time.Now().Before(deadline) && !both {
-			for _, d := range ui.dayEvents()[before:] {
-				if slices.Contains(d, "2026-12-01") && slices.Contains(d, "2026-12-02") {
+			for _, ev := range ui.dayEvents() {
+				if ev.DataRev > preRev && slices.Contains(ev.Dates, "2026-12-01") && slices.Contains(ev.Dates, "2026-12-02") {
 					both = true
 				}
 			}
