@@ -1,13 +1,6 @@
 /* What only the desktop has: 应用, 设置, the first run, and what the
    background has to say. */
 
-/* Keep the Windows bottom-right resize corner clear of #root's vertical scrollbar. */
-#root::-webkit-scrollbar { width: 10px; }
-#root::-webkit-scrollbar-track { margin-bottom: 18px; }
-#root::-webkit-scrollbar-corner { background: transparent; }
-#root::-webkit-scrollbar-thumb { border-width: 2px; border-radius: 5px; }
-body::after { content: ""; position: fixed; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 4; }
-
 /* What is left on screen once the background is gone. */
 .stale > main { opacity: .75; }
 .stale .later { opacity: 1; }

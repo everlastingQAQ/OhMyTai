@@ -99,10 +99,30 @@ interface WailsRuntime {
   Events: { On(name: string, cb: (e: { data: unknown }) => void): () => void };
 }
 
+export interface WailsGlobals {
+  _wails?: { setResizable?: ((value: boolean) => void) | undefined } | undefined;
+}
+
+/**
+ * Turns off Wails's JS client-area resize handles on our native framed Windows
+ * window. Wails v3 drag.ts gates client-area edge resize on `frameless` for
+ * Linux but leaves it on unconditionally for Windows, creating a duplicate top
+ * resize edge right under the native title bar (and duplicate inner edges and
+ * corners around the viewport) while Win32 WS_THICKFRAME already handles
+ * native outer-frame resizing.
+ */
+export function disableWailsClientResize(host: WailsGlobals = globalThis as WailsGlobals): void {
+  const wails = host._wails;
+  if (!wails) return;
+  wails.setResizable?.(false);
+  wails.setResizable = () => {};
+}
+
 /** The Wails runtime the asset server provides at /wails/runtime.js (no npm dependency). */
 export async function wailsTransport(): Promise<Transport> {
   const url = '/wails/runtime.js';
   const rt = (await import(url)) as WailsRuntime;
+  disableWailsClientResize();
   const by = (m: string, ...args: unknown[]) => rt.Call.ByName(FQN + m, ...args);
   return {
     async call(method, params, signal, ref) {

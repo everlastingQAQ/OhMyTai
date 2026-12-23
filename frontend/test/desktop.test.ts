@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBook } from '../src/desktop/book.ts';
 import { nameError } from '../src/desktop/catalog.ts';
-import { Desktop, HostError, dateIn, type ConnInfo, type HostEvent, type Status, type Transport, type ZoneTable } from '../src/desktop/host.ts';
+import { Desktop, HostError, dateIn, disableWailsClientResize, type ConnInfo, type HostEvent, type Status, type Transport, type ZoneTable } from '../src/desktop/host.ts';
 import { banners } from '../src/desktop/panel.ts';
 import { Registry } from '../src/desktop/registry.ts';
 import { formatAboutVersion, settingsPage, versionCopyText } from '../src/desktop/settings-view.ts';
@@ -924,4 +924,23 @@ test('Settings about: version formatting, copy privacy, and capability-gated ren
   } finally {
     (globalThis as { document?: unknown }).document = prevDoc;
   }
+});
+
+test('disableWailsClientResize turns off Wails JS client-area resize and ignores later setResizable(true)', () => {
+  const calls: boolean[] = [];
+  const host = {
+    _wails: {
+      setResizable(value: boolean) {
+        calls.push(value);
+      },
+    },
+  };
+  disableWailsClientResize(host);
+  assert.deepEqual(calls, [false], 'clears any resize state already armed before neutralization');
+  host._wails.setResizable(true);
+  assert.deepEqual(calls, [false], 'subsequent Go wails:runtime:ready setResizable(true) is ignored');
+
+  // No-ops safely when Wails globals are absent (preview / devbridge).
+  assert.doesNotThrow(() => disableWailsClientResize({}));
+  assert.doesNotThrow(() => disableWailsClientResize({ _wails: {} }));
 });

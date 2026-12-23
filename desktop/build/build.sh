@@ -11,7 +11,7 @@
 # Options (env): OHMYTAI_TEST=1 also runs native no-CGO Go tests for backend and desktop.
 set -euo pipefail
 
-VERSION=0.2.1
+VERSION=0.2.101
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCHIVE_DOCS=(LICENSE THIRD_PARTY_NOTICES.md docs/USER_GUIDE.md docs/time-rules.md docs/windows-collector.md)
 py() { PYTHONDONTWRITEBYTECODE=1 python3 -I "$@"; }
