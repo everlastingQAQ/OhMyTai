@@ -49,7 +49,7 @@
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/overview-day.png" alt="白天概览与时间轴" />
+      <img src="docs/screenshots/overview-day.png" alt="傍晚概览与时间轴" />
       <br /><sub><b>今日概览与时间轴</b> · 柱状图看每小时主力应用，下方对比昨天同期</sub>
     </td>
     <td width="50%" align="center" valign="top">
@@ -129,4 +129,4 @@ OHMYTAI_TEST=1 bash desktop/build/build.sh repo "$PWD" HEAD /tmp/ohmytai-out
 ## 开源协议与致谢
 
 - 本项目基于 [MIT License](LICENSE) 开源；第三方依赖与内嵌字体（SIL OFL 1.1）许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- **致谢 / Inspiration**：产品灵感源于开源 Windows 使用时长统计工具 [Tai](https://github.com/Planshit/Tai)。OhMyTai 为独立从零实现的本地优先版本，不包含原版 Tai 的代码、数据库格式或美术素材。
+- **致谢 / Inspiration**：产品灵感源于开源 Windows 使用时长统计工具 [Tai](https://github.com/Planshit/Tai)。
