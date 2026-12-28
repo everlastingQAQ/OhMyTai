@@ -11,7 +11,7 @@
 
 <p>
   <a href="https://github.com/everlastingQAQ/OhMyTai/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%2010%20%2F%2011%20x64-387b92?style=flat-square" alt="Download for Windows 10/11 x64" /></a>
-  <img src="https://img.shields.io/badge/Background%20RAM-~20%20MB-2f343d?style=flat-square" alt="Background RAM ~20 MB" />
+  <img src="https://img.shields.io/badge/Background%20RAM-~11%20MB-2f343d?style=flat-square" alt="Background RAM ~11 MB" />
   <img src="https://img.shields.io/badge/Local%20Only-Zero%20Network-2f7d5b?style=flat-square" alt="Local Only" />
   <img src="https://img.shields.io/badge/License-MIT-5e6068?style=flat-square" alt="MIT License" />
 </p>
@@ -40,7 +40,7 @@
 
 | 后台常驻内存 | 界面进程 | 联网行为 | 隐私记录 |
 | :---: | :---: | :---: | :---: |
-| **`约 20 MB`** | **关窗即退出** | **纯本地零联网** | **默认只记应用时长** |
+| **`约 11 MB`** | **关窗即退出** | **纯本地零联网** | **默认只记应用时长** |
 
 ---
 
