@@ -42,7 +42,7 @@ export function createLooks(sky: Sky, save: (s: Style) => void): { el: HTMLEleme
   /** Whether someone turns the colour by themselves. */
   const own: Record<Theme, boolean> = { day: false, night: false };
   const preset = (t: Tint) => PRESETS.findIndex(([, p]) => same(p, t));
-  const modes = h('div', { class: 'seg solid', role: 'group', 'aria-labelledby': 'look-h' }, MODES.map(([id]) => h('button', { 'data-look': id, 'data-fk': `look:${id}` })));
+  const modes = h('div', { class: 'seg solid modes', role: 'group', 'aria-labelledby': 'look-h' }, MODES.map(([id]) => h('button', { 'data-look': id, 'data-fk': `look:${id}` })));
 
   const parts = THEMES.map(([theme, name]) => {
     const mini = picture(), one = (tint: Tint) => { const c = colours(theme, tint); return { '--a': c.sky(theme === 'day' ? '#a4d5f3' : '#1b274e'), '--b': c.paint.main! }; };
@@ -109,7 +109,7 @@ export function createLooks(sky: Sky, save: (s: Style) => void): { el: HTMLEleme
   draw();
   onLanguage(draw);
   return {
-    el: h('section', { class: 'looks', 'aria-labelledby': 'look-h' }, h('header', null, title, modes), h('div', { class: 'themes' }, parts.map((p) => p.el))),
+    el: h('section', { class: 'group looks', 'aria-labelledby': 'look-h' }, title, h('div', { class: 'pane' }, modes, h('div', { class: 'themes' }, parts.map((p) => p.el)))),
     /** Puts on what the window has kept, which a restored backup brought. */
     wear({ mode, day, night }) {
       sky.wear({ mode, day: { hue: day.hue, rich: day.rich }, night: { hue: night.hue, rich: night.rich } });

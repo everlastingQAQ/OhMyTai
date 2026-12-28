@@ -19,7 +19,7 @@ const fk = (p, key) => p.locator(`[data-fk="${key}"]`);
 const press = (p, key) => fk(p, key).first().click();
 const apps = async (t) => { await t.go('apps'); await t.p.locator('#list li').first().waitFor(); };
 const tab = (id) => async (t) => { await apps(t); await press(t.p, `tab:${id}`); await t.p.locator(`[data-fk="tab:${id}"][aria-pressed=true]`).waitFor(); };
-const settings = async (t) => { await t.go('settings'); await t.p.locator('.data .sets button:enabled').first().waitFor(); };
+const settings = async (t) => { await t.go('settings'); await t.p.locator('.data .pane button:enabled').first().waitFor(); };
 /** An entry of the menu behind the three dots of a row. */
 const menu = async (t, name, act) => {
   const li = t.p.locator(`#list li:has(.open[data-app="app:${name}"]), #list li:has(.open[data-app="${name}"])`).first();
@@ -108,12 +108,22 @@ const web = (more = {}) => async (t) => {
   await settings(t);
   await t.p.locator('li.web:not([hidden])').waitFor();
 };
+/** 网站's dialog, opened from its row. */
+const webOpen = (more) => async (t) => {
+  await web(more)(t);
+  await press(t.p, 'web:open');
+  await dialog(t);
+};
 const guide = (browser, step) => async (t) => {
   await web()(t);
+  // An earlier build, compared with, has the button on the row itself.
+  if (await fk(t.p, 'web:open').count()) { await press(t.p, 'web:open'); await dialog(t); }
   await press(t.p, `web:guide:${browser}`);
-  await dialog(t);
+  await t.p.locator('dialog.guide').waitFor();
   for (let i = 0; i < step; i++) await t.p.click('[data-guide=next]');
 };
+
+const TROUBLE = { file: 'reset', failed: true, browsers: [{ id: 'chrome', connected: true }, { id: 'edge', connected: false, taken: true }] };
 
 /** There and back while 设置 is up: what is built only once words itself again. */
 const switched = async (t) => {
@@ -172,7 +182,9 @@ export default [
   { name: 'b settings unread', reach: unread },
 
   { name: 'b websites', reach: web() },
-  { name: 'b websites in trouble', reach: web({ file: 'reset', failed: true, browsers: [{ id: 'chrome', connected: true }, { id: 'edge', connected: false, taken: true }] }) },
+  { name: 'b websites in trouble', reach: web(TROUBLE) },
+  { name: 'b websites dialog', reach: webOpen(), chinese: false },
+  { name: 'b websites dialog in trouble', reach: webOpen(TROUBLE), chinese: false },
   { name: 'b language switched', reach: switched, chinese: false },
   { name: 'b guide address', reach: guide('chrome', 0) },
   { name: 'b guide developer mode', reach: guide('edge', 1) },

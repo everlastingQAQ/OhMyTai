@@ -1,3 +1,5 @@
-/* 语言 lies under 外观, in the column beside the records' settings. */
-.parts > .beside { display: grid; gap: 28px; align-content: start; min-width: 0; }
-.language header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+/* 语言 and, beside it, 数据: each a card of one row, the twin of the other. A
+   card that is taller than its row leaves the rest empty. */
+.language > .pane, .data > .pane { display: flex; flex-wrap: wrap; align-content: start; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 58px; padding-top: 12px; padding-bottom: 12px; }
+/* Under its words, where there is no room beside them, what is chosen from still ends at the right. */
+.language > .pane > .seg { margin-left: auto; }

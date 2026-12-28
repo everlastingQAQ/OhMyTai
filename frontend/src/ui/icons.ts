@@ -19,6 +19,9 @@ const SVG = {
   retry: line('<path d="M19 12a7 7 0 1 1-2.1-5M19 3.5V8h-4.5"/>'),
   search: line('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>'),
   info: line('<circle cx="12" cy="12" r="8.5"/><path d="M12 11.3v4.7M12 8v.01"/>'),
+  download: line('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>'),
+  restore: line('<path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/>'),
+  table: line('<path d="M4 5h16v14H4zM4 10h16M10 10v9"/>'),
   warn: line('<path d="M12 4.5l8.5 15h-17Z"/><path d="M12 10.5v3.7M12 16.8v.01"/>'),
 } as const;
 

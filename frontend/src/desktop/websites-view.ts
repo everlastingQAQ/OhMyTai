@@ -1,49 +1,16 @@
-// 设置 › 网站: the switch for splitting a browser's time by website, and which
-// browsers are connected. The row is a part of its own: it asks the background
-// itself and keeps what it shows, while the page around it is drawn anew at
-// times. What is left to do in a browser is the extension guide's to say.
+// 设置 › 网站: the switch for splitting a browser's time by website, and in
+// short which browsers are connected. The row is a part of its own: it asks the
+// background itself and keeps what it shows, while the page around it is drawn
+// anew at times. The rest is said in a dialog (websites-dialog.ts), and what is
+// left to do in a browser is the extension guide's to say.
 
 import { onLanguage } from '../i18n/lang.ts';
-import { both, words } from '../i18n/words.ts';
 import { h, type Child } from '../ui/dom.ts';
 import { icon } from '../ui/icons.ts';
 import { BROWSERS, createGuide, type GuideState } from './extension-guide.ts';
 import { HostError } from './host.ts';
-
-const t = words({
-  omitted: both('不记的网站', 'Sites not recorded'),
-  failed: both('没改成，再试一次', 'Couldn’t change it. Try again'),
-  notDomain: both('这不是网站的域名', 'That isn’t a site’s domain'),
-  connected: both('已连接', 'Connected'),
-  taken: both('被别的程序占用了', 'In use by another program'),
-  notConnected: both('没连上', 'Not connected'),
-  install: both('装扩展', 'Install extension'),
-  installIn: both((name: string) => `在 ${name} 里装扩展`, (name: string) => `Install the extension in ${name}`),
-  recordAgain: both((site: string) => `重新记录 ${site}`, (site: string) => `Record ${site} again`),
-  add: both('添加', 'Add'),
-  websites: both('网站', 'Websites'),
-  // What is recorded of a website: both languages say the same.
-  only: both('只记域名和网站图标，不记网址和内容', 'Only domains and site icons are recorded, not web addresses or content'),
-  newer: both('网站设置来自更新的版本', 'The website settings are from a newer version'),
-  unreadable: both('网站设置读不出来', 'Couldn’t read the website settings'),
-  reset: both('网站设置读不出来，“不记的网站”已经清空。原来的文件改了名，还留着。', 'Couldn’t read the website settings, so “Sites not recorded” was cleared. The old file was renamed and kept.'),
-  notSetUp: both('没装好', 'Setup didn’t finish'),
-  notTurnedOff: both('没关干净', 'Turning it off didn’t finish'),
-  retry: both('再试一次', 'Try again'),
-});
-
-/** What websites.get and websites.update answer. */
-export interface WebsitesView {
-  rev: number;
-  enabled: boolean;
-  /** What became of the file of these settings, when it could not be used. */
-  file?: string;
-  /** The switch is on but the computer could not be set up. */
-  failed?: boolean;
-  folder: string;
-  browsers: { id: string; connected: boolean; taken?: boolean }[];
-  omit: string[];
-}
+import { createSitesDialog } from './websites-dialog.ts';
+import { notices, stateOf, t, type WebsitesView } from './websites-words.ts';
 
 export function readWebsites(raw: unknown): WebsitesView | null {
   const v = raw as WebsitesView | null;
@@ -95,13 +62,35 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
   /** The revision last asked for, and which answer is still wanted. */
   let asked: number | null = null, turn = 0;
   const el = h('li', { class: 'web', hidden: true });
-  const typed = h('input', { type: 'text', 'data-fk': 'web:typed', 'aria-label': t.omitted, placeholder: 'example.com', maxlength: 2000, spellcheck: false, autocomplete: 'off' }) as HTMLInputElement;
 
-  /** Gives the focus back to where the guide came from, or to the switch beside it. */
-  const home = (id: string) => [`web:guide:${id}`, 'web:switch'].map((k) => el.querySelector<HTMLElement>(`[data-fk="${k}"]:not(:disabled)`)).find(Boolean)?.focus();
-  const guide = createGuide(deps.root, home);
-  /** The guide was about this browser when the connection was lost under it: the focus is still owed. */
-  let owed: string | null = null;
+  /** Gives the focus back to the row: to what opens the dialog, or to the switch. */
+  const home = () => ['web:open', 'web:switch'].map((k) => el.querySelector<HTMLElement>(`[data-fk="${k}"]:not(:disabled)`)).find(Boolean)?.focus();
+  const dialog = createSitesDialog({
+    root: deps.root,
+    // One dialog at a time: the guide takes the place of this one and hands it back.
+    guide(id) {
+      const now = view && guided(view, id);
+      if (!now) return;
+      dialog.close();
+      guide.open(id, now);
+    },
+    keep: (site) => void change({ keep: site }),
+    async omit(raw) {
+      const site = typedSite(raw);
+      return site ? change({ omit: site }) : false;
+    },
+    retry: () => retry(),
+    left: home,
+  });
+  /** The dialog, over what the row shows now. */
+  function show(focus?: string): void {
+    if (!view?.enabled) { home(); return; }
+    dialog.paint(view, allowed, busy);
+    dialog.open(focus);
+  }
+  const guide = createGuide(deps.root, (id) => show(`web:guide:${id}`));
+  /** The dialog or the guide was up when the connection was lost under it: the focus is still owed. */
+  let owed = false;
 
   function take(next: WebsitesView): void {
     const was = view?.enabled;
@@ -110,7 +99,7 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
     const id = guide.id;
     if (id !== null) {
       const now = guided(next, id);
-      if (now) guide.update(now); else { guide.close(); home(id); }
+      if (now) guide.update(now); else { guide.close(); home(); }
     }
     if (was !== next.enabled) deps.changed();
   }
@@ -127,6 +116,7 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
   async function change(params: object): Promise<boolean> {
     if (busy) return false;
     busy = true;
+    dialog.say('');
     paint();
     const mine = ++turn;
     let done = false, shown = false;
@@ -137,54 +127,51 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
       // read; the change is made all the same.
       if (mine === turn && next) { busy = false; take(next); shown = true; }
     } catch (e) {
-      deps.say(e instanceof HostError && e.code === 'invalid' ? t.notDomain : t.failed);
+      const text = e instanceof HostError && e.code === 'invalid' ? t.notDomain : t.failed;
+      // Behind a dialog a line at the foot of the window would hardly be seen.
+      if (dialog.isOpen) dialog.say(text); else deps.say(text);
     }
     busy = false;
     paint();
     if (!shown) read();
     return done;
   }
+  const retry = () => { if (view) void change({ enabled: view.enabled }); };
 
-  const button = (act: string, label: Child, more: Record<string, string | boolean> = {}) =>
-    h('button', { class: 'btn', type: 'button', 'data-web': act, 'data-fk': `web:${act}${more['data-id'] ? `:${String(more['data-id'])}` : ''}`, ...more }, label);
+  /** One browser, in as few words as tell it: what is connected needs only its dot. */
+  const brief = (b: WebsitesView['browsers'][number]) => h('span', { class: `br${b.connected ? ' ok' : ''}` },
+    h('i', { 'aria-hidden': 'true' }), BROWSERS[b.id]!.name, ' ', h('span', { class: b.connected ? 'unseen' : null }, stateOf(b)));
 
-  function browsers(v: WebsitesView): Child {
-    return h('ul', { class: 'browsers' }, v.browsers.filter((b) => BROWSERS[b.id]).map((b) => h('li', null,
-      h('span', null, BROWSERS[b.id]!.name),
-      h('span', { class: `state${b.connected ? ' ok' : ''}` }, b.connected ? [h('i', { 'aria-hidden': 'true' }), t.connected] : b.taken ? t.taken : t.notConnected),
-      // With the computer not set up there is nothing to lead to yet.
-      !b.connected && !b.taken && !v.failed ? button('guide', t.install, { 'data-id': b.id, 'aria-label': t.installIn(BROWSERS[b.id]!.name), 'aria-haspopup': 'dialog' }) : null)));
-  }
-
-  function omitted(v: WebsitesView): Child {
-    return h('div', { class: 'omit' },
-      h('span', null, t.omitted),
-      v.omit.length ? h('ul', null, v.omit.map((site) => h('li', null, h('span', null, site),
-        h('button', { type: 'button', 'data-web': 'keep', 'data-id': site, 'data-fk': `web:keep:${site}`, 'aria-label': t.recordAgain(site), disabled: !allowed || busy }, icon('close'))))) : null,
-      h('form', null, h('span', { class: 'box' }, typed), button('omit', t.add, { type: 'submit', disabled: !allowed || busy })));
+  function row(v: WebsitesView): HTMLElement {
+    const name: Child = [h('span', null, t.websites), h('small', { id: 'web-short' }, t.short)];
+    const readOnly = v.file === 'newer' || v.file === 'unread';
+    return h('div', { class: 'web-row' },
+      // Switched off, there is nothing more to see: the words then work the switch, as those of other rows do.
+      v.enabled
+        ? h('button', { class: 'web-open', type: 'button', 'data-web': 'open', 'data-fk': 'web:open', 'aria-haspopup': 'dialog' },
+          h('span', { class: 'web-name' }, name),
+          h('span', { class: 'web-state' }, v.browsers.filter((b) => BROWSERS[b.id]).map(brief)),
+          h('span', { class: 'go' }, icon('right')))
+        : h('label', { class: 'web-name', for: 'web-switch' }, name),
+      h('input', { id: 'web-switch', class: 'switch', type: 'checkbox', role: 'switch', 'aria-label': t.websites, 'aria-describedby': 'web-short', 'data-web': 'switch', 'data-fk': 'web:switch', checked: v.enabled, disabled: !allowed || busy || readOnly }));
   }
 
   function paint(): void {
     const v = view;
     el.hidden = !v;
+    // Switched off elsewhere, the dialog has nothing left to show.
+    const lost = dialog.isOpen && !v?.enabled;
+    if (lost) dialog.close();
+    else if (dialog.isOpen) dialog.paint(v!, allowed, busy);
     if (!v) { el.replaceChildren(); return; }
     const held = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.fk : undefined;
-    const readOnly = v.file === 'newer' || v.file === 'unread';
-    typed.disabled = !allowed;
-    el.replaceChildren(
-      h('label', null, h('span', null, t.websites, h('small', null, t.only)),
-        h('input', { class: 'switch', type: 'checkbox', role: 'switch', 'data-web': 'switch', 'data-fk': 'web:switch', checked: v.enabled, disabled: !allowed || busy || readOnly })),
-      ...[
-        readOnly ? h('p', { class: 'notice' }, icon('warn'), h('span', null, v.file === 'newer' ? t.newer : t.unreadable)) : null,
-        v.file === 'reset' ? h('p', { class: 'notice' }, icon('warn'), h('span', null, t.reset)) : null,
-        v.failed ? h('p', { class: 'notice' }, icon('warn'), h('span', null, v.enabled ? t.notSetUp : t.notTurnedOff), button('retry', t.retry, { disabled: !allowed || busy })) : null,
-        v.enabled ? h('div', { class: 'web-more' }, browsers(v), omitted(v)) : null,
-      ].filter((x) => x !== null));
+    el.replaceChildren(row(v), ...notices(v, allowed && !busy));
     if (held) el.querySelector<HTMLElement>(`[data-fk="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+    if (lost) home();
     // Not until the row is back and may be used; and not away from whatever was gone to meanwhile.
-    if (owed !== null && allowed && !busy && el.isConnected) {
-      if (document.activeElement === null || document.activeElement === document.body) home(owed);
-      owed = null;
+    if (owed && allowed && !busy && el.isConnected) {
+      if (document.activeElement === null || document.activeElement === document.body) home();
+      owed = false;
     }
   }
 
@@ -192,26 +179,15 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
     const box = e.target as HTMLInputElement;
     if (box.dataset.web === 'switch') void change({ enabled: box.checked });
   });
-  el.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const site = typedSite(typed.value);
-    if (site) void change({ omit: site }).then((done) => { if (done) typed.value = ''; });
-  });
   el.addEventListener('click', (e) => {
     const b = (e.target as Element).closest<HTMLButtonElement>('button[data-web]');
     if (!b || b.disabled || !view) return;
-    switch (b.dataset.web) {
-      case 'guide': { const now = guided(view, b.dataset.id!); if (now) guide.open(b.dataset.id!, now); break; }
-      case 'keep': void change({ keep: b.dataset.id! }); break;
-      case 'retry': void change({ enabled: view.enabled }); break;
-    }
+    if (b.dataset.web === 'open') show();
+    else if (b.dataset.web === 'retry') retry();
   });
 
-  // The row is built once; its words follow the language.
-  onLanguage(() => {
-    typed.setAttribute('aria-label', t.omitted);
-    paint();
-  });
+  // The row and the dialog are built once; their words follow the language.
+  onLanguage(() => paint());
 
   return {
     el,
@@ -229,14 +205,18 @@ export function createWebsites(deps: WebsitesDeps): WebsitesSection {
     },
     reset() {
       turn++;
-      owed = guide.id ?? owed;
+      owed ||= guide.id !== null || dialog.isOpen;
       guide.close();
+      dialog.close();
       view = null;
       asked = null;
       busy = false;
-      typed.value = '';
+      dialog.clear();
       paint();
     },
-    leave: () => guide.close(),
+    leave() {
+      guide.close();
+      dialog.close();
+    },
   };
 }

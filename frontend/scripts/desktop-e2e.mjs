@@ -1675,14 +1675,14 @@ scene('外观: when the window is light and when dark, and in which colours', { 
   await check('傍晚: the light before sunset at any hour, in the colours of the day, and so when opened again', async () => {
     /** The colours of the window as it is, top to foot. */
     const lies = (el = ':root') => p.evaluate((el) => { const s = getComputedStyle(document.querySelector(el)); return ['--top', '--middle', '--foot'].map((x) => s.getPropertyValue(x)); }, el);
-    const rows = () => p.locator('.looks header .seg button').evaluateAll((xs) => new Set(xs.map((x) => `${x.offsetTop} ${x.offsetHeight}`)).size);
+    const rows = () => p.locator('.looks .modes button').evaluateAll((xs) => new Set(xs.map((x) => `${x.offsetTop} ${x.offsetHeight}`)).size);
     const DUSK = ['#b8b6e0', '#dbc9dc', '#f2dfde'];
     await size(1280, 800);
     for (const theme of ['day', 'night']) await press(`tint:${theme}-0`);
     await press('look:day');
     await is('light', LAKE);
     const noon = await lies();
-    assert.deepEqual(await p.locator('.looks header .seg button').allTextContents(), ['跟天色', '跟系统', '白天', '傍晚', '夜里']);
+    assert.deepEqual(await p.locator('.looks .modes button').allTextContents(), ['跟天色', '跟系统', '白天', '傍晚', '夜里']);
     await shot('look-day-1280');
     await press('look:dusk');
     await is('light', LAKE);
@@ -1743,8 +1743,10 @@ scene('外观: when the window is light and when dark, and in which colours', { 
       await readable(p, `${where}, at rest`);
       await size(720, 560);
       for (const y of [4, 100]) {
-        await line.evaluate((e, y) => { document.querySelector('#root').scrollTop += e.getBoundingClientRect().y - y; }, y);
-        assert.ok(Math.abs((await line.boundingBox()).y - y) < 3, 'scrolled there');
+        // As far as the page goes: it may end before the line is that high.
+        const ends = await line.evaluate((e, y) => { const r = document.querySelector('#root'); r.scrollTop += e.getBoundingClientRect().y - y; return r.scrollTop >= r.scrollHeight - r.clientHeight - 1; }, y);
+        const at = (await line.boundingBox()).y;
+        assert.ok(Math.abs(at - y) < 3 || (ends && at > y && at < 100), `scrolled there, ${at}`);
         await readable(p, `${where}, ${y} below the top`);
       }
     };
@@ -1768,7 +1770,7 @@ scene('备份、恢复和导出 (agreed to three days ago)', { host: { consentDa
   const say = (d) => `${d.slice(0, 4)}年${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
   const mine = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-mine-')), file = (name) => join(mine, name), choose = (path) => host.api('choose', path);
   const told = (words) => p.locator('.data-say', { hasText: words }).waitFor();
-  const idle = () => until(async () => (await p.locator('.data .sets button:enabled').count()) === 3, 'ready for another');
+  const idle = () => until(async () => (await p.locator('.data .pane button:enabled').count()) === 3, 'ready for another');
   const csv = (path) => readFileSync(path, 'utf8').split('\r\n').filter(Boolean).map((line) => line.split(','));
   /** What the views are made of, as the background answers it: the snapshot of each day. */
   const views = (days) => p.evaluate(async (days) => {
@@ -1782,7 +1784,7 @@ scene('备份、恢复和导出 (agreed to three days ago)', { host: { consentDa
   const both = async (name) => { for (const look of ['light', 'dark']) { await t.turn(look); await readable(p, `${name}, ${look}`); await shot(`${name}-${look}`); } };
   let kept;
 
-  await check('设置 has the three of them, says that the files hold records, and does nothing until a file is picked', async () => {
+  await check('设置 has the three of them, and does nothing until a file is picked', async () => {
     await host.feed('Editor', 5400, now - at(10.5));
     await host.feed('Chat', 1800, now - at(11.5));
     await host.feed('Editor', 2400, 1200);
@@ -1790,7 +1792,7 @@ scene('备份、恢复和导出 (agreed to three days ago)', { host: { consentDa
     await go('settings');
     await p.locator('.data').waitFor();
     await idle();
-    assert.match(await text('.data'), /^数据备份全部数据备份…从备份恢复恢复…导出CSV表格导出…备份和表格里有使用记录$/);
+    assert.match(await text('.data'), /^数据备份与导出备份恢复导出表格$/);
     await both('data');
     await size(720, 560);
     await noOverflow(p);
@@ -1936,7 +1938,7 @@ scene('从备份恢复 over data that cannot be read (agreed to three days ago)'
   const { text, total, go, shot, size } = t, press = (key) => p.click(`[data-fk="${key}"]`);
   const mine = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-mine-')), file = join(mine, 'mine.otbak'), choose = () => host.api('choose', file);
   const told = (words) => p.locator('.data-say', { hasText: words }).waitFor();
-  const idle = () => until(async () => (await p.locator('.data .sets button:enabled').count()) === 3, 'ready for another');
+  const idle = () => until(async () => (await p.locator('.data .pane button:enabled').count()) === 3, 'ready for another');
   const both = async (name) => { for (const look of ['light', 'dark']) { await t.turn(look); await readable(p, `${name}, ${look}`); await shot(`${name}-${look}`); } };
   const db = join(host.data, 'ohmytai.db'), box = p.locator('dialog.restore');
   /** Two records of one moment: recording goes on, but the data no longer verifies. */
@@ -2136,6 +2138,127 @@ scene('a removed category taken back in English', { host: { system: 'en-US', set
     await p.click('[data-fk=save-name]');
     await p.locator('#ask-why', { hasText: 'You already have this category.' }).waitFor();
     await p.click('[data-fk=cancel-name]');
+  });
+});
+
+// ---------- 设置 in one window ----------
+
+scene('设置 in one window, and the dialog of 网站', { host: { consentDays: 3 }, window: { width: 1284, height: 772 } }, async ({ p, host, check, ...t }) => {
+  const { go, size, shot, focus } = t, press = (key) => p.click(`[data-fk="${key}"]`);
+  /** The stand-in has no browsers: what the background would answer of them. */
+  const view = { rev: 7, enabled: true, folder: 'C:\\Users\\you\\AppData\\Local\\OhMyTai\\browser\\extension', browsers: [{ id: 'chrome', connected: true }, { id: 'edge', connected: false }], omit: ['bank.example', 'mail.example.com'] };
+  const sites = p.locator('dialog.web-dialog'), up = () => p.locator('dialog[open]').count();
+  const speak = async (id) => { await p.click(`[data-language="${id}"]`); await p.waitForFunction((lang) => document.documentElement.lang === lang, id === 'en' ? 'en' : 'zh-CN'); await p.locator(`[data-language="${id}"][aria-pressed=true]`).waitFor(); };
+  const measured = () => p.evaluate(() => {
+    const root = document.querySelector('#root'), box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    // Of the two cards of each row: where the heading stands and where the card begins and ends.
+    const rows = [['.own > .group:first-child', '.looks'], ['.data', '.language']].map((row) => row.map((sel) => { const h = box(`${sel} > h2`), p = box(`${sel} > .pane`); return [h.top, h.bottom, p.top, p.bottom]; }));
+    return { scroll: root.scrollHeight - root.clientHeight, left: box('.own > .group:first-child'), right: box('.looks'), rows, about: box('.about').bottom, height: innerHeight };
+  });
+  const wide = async (where) => {
+    const m = await measured();
+    assert.ok(m.scroll <= 0, `${where}: scrolls by ${m.scroll}`);
+    assert.ok(m.left.width === m.right.width && m.left.right < m.right.left && m.left.top === m.right.top, `${where}: two equal columns, ${m.left.width} ${m.right.width}`);
+    for (const [one, other] of m.rows) assert.ok(one.every((y, i) => Math.abs(y - other[i]) <= 0.5), `${where}: a row's edges differ, ${one} and ${other}`);
+    assert.ok(m.height - m.about >= 0 && m.height - m.about <= 40, `${where}: 关于 is ${m.height - m.about} above the foot`);
+    await noOverflow(p);
+  };
+
+  await check('in a window of 1284x772 all of it is in sight, in two columns that end together, in either language', async () => {
+    await p.evaluate((view) => { window.gate.spoil['websites.get'] = (a) => { delete a.error; a.result = view; }; }, view);
+    await go('settings');
+    await p.locator('[data-fk="web:open"]').waitFor();
+    await p.locator('.data .pane button:enabled').nth(2).waitFor();
+    await size(1284, 772);
+    const open = async (where) => {
+      await press('tint:day-own');
+      await wide(`${where}, sliders open`);
+      await press('tint:day-0');
+    };
+    await wide('中文');
+    await shot('settings-1284');
+    await open('中文');
+    await speak('en');
+    await wide('English');
+    await shot('settings-1284-en');
+    await open('English');
+  });
+  await check('at 720 wide and at the smallest size it is one column, with nothing to scroll sideways', async () => {
+    for (const language of ['en', 'zh']) {
+      await speak(language);
+      for (const [width, height] of [[720, 772], [720, 560]]) {
+        await size(width, height);
+        const m = await measured();
+        assert.ok(m.left.left === m.right.left && m.right.top >= m.left.bottom, `${language} ${width}x${height}: one column`);
+        await noOverflow(p);
+      }
+    }
+    await size(1284, 772);
+  });
+  await check('the switch of 网站 and what opens its dialog are two buttons, one after the other, and only one of them opens it', async () => {
+    assert.equal(await p.locator('li.web button :is(input, button), li.web label :is(input, button)').count(), 0, 'nothing within them to press');
+    await p.locator('[data-fk=see]').focus();
+    await p.keyboard.press('Tab');
+    assert.equal(await focus(), 'web:open');
+    await p.keyboard.press('Tab');
+    assert.equal(await focus(), 'web:switch');
+    assert.equal(await p.getByRole('switch', { name: '网站' }).count(), 1);
+    await press('web:switch');
+    await t.said('没改成');
+    assert.equal(await up(), 0, 'the switch opens nothing');
+    await p.locator('[data-fk="web:switch"]:checked:enabled').waitFor();
+  });
+  await check('the dialog opens from the row, by keyboard too, and Escape or × hands the focus back', async () => {
+    await p.locator('[data-fk="web:open"]').focus();
+    await p.keyboard.press('Enter');
+    await sites.waitFor();
+    assert.deepEqual([await up(), await p.getByRole('dialog', { name: '网站' }).count()], [1, 1]);
+    assert.equal(await focus(), 'web:close');
+    assert.match(flat(await sites.innerText()), /只记域名和网站图标，不记网址和内容.*Chrome已连接.*Edge没连上装扩展.*不记的网站.*添加.*bank\.example.*mail\.example\.com/s);
+    await p.keyboard.press('Escape');
+    await sites.waitFor({ state: 'detached' });
+    assert.equal(await focus(), 'web:open');
+    await press('web:open');
+    await press('web:close');
+    await sites.waitFor({ state: 'detached' });
+    assert.equal(await focus(), 'web:open');
+    await press('web:open');
+    await press('web:guide:edge');
+    await p.locator('dialog.guide').waitFor();
+    assert.deepEqual([await up(), await sites.count()], [1, 0], 'one dialog, one backdrop');
+    await p.keyboard.press('Escape');
+    await sites.waitFor();
+    assert.deepEqual([await up(), await focus()], [1, 'web:guide:edge']);
+    await p.keyboard.press('Escape');
+    await sites.waitFor({ state: 'detached' });
+  });
+  await check('the dialog fits in either language, and everything can be read by day, at dusk and by night', async () => {
+    for (const language of ['en', 'zh']) {
+      await speak(language);
+      await press('web:open');
+      for (const [width, height] of [[1284, 772], [720, 560]]) {
+        await size(width, height);
+        await noOverflow(p);
+        const box = await sites.boundingBox();
+        assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${language}: the dialog is within ${width}x${height}`);
+      }
+      await size(1284, 772);
+      await t.readable(`网站, ${language}`);
+      await shot(`sites-${language}`);
+      await p.keyboard.press('Escape');
+      await t.readable(`设置, ${language}`);
+    }
+    // Not t.readable, which turns the window dark too: the dusk never is. The card
+    // of the night is faded on purpose while idle; it is read as under the pointer.
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await press('look:dusk');
+    await until(async () => (await p.evaluate(() => document.documentElement.className)) === 'light', 'the dusk');
+    await p.hover('.theme.idle');
+    await readable(p, '设置 at dusk');
+    await press('web:open');
+    await readable(p, '网站 at dusk');
+    await p.keyboard.press('Escape');
+    await press('look:sky');
   });
 });
 

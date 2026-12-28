@@ -13,11 +13,8 @@ import type { AboutInfo } from './host.ts';
 const t = words({
   everything: both('用到的都记', 'Everything I use'),
   picked: both('只记选中的', 'Only apps I pick'),
-  version: both('版本', 'Version'),
   copyVersion: both('复制版本信息', 'Copy version info'),
-  dataDir: both('数据目录', 'Data folder'),
   openDataDir: both('打开数据目录', 'Open data folder'),
-  source: both('更新与源码', 'Updates and source code'),
   releases: both('查看最新版本', 'Latest release'),
   project: both('项目主页', 'Project page'),
   about: both('关于', 'About'),
@@ -101,44 +98,33 @@ export function versionCopyText(info: AboutInfo | null | undefined): string {
   return os ? `OhMyTai ${build} (${os})` : `OhMyTai ${build}`;
 }
 
-function aboutSection(about: AboutView | null | undefined): HTMLElement | null {
+/** 关于 in one line at the foot: the version, and what can be done about it. */
+function aboutLine(about: AboutView | null | undefined): HTMLElement | null {
   if (!about || (!about.info && !about.canOpenDataDir && !about.canOpenLink)) return null;
-  const rows: HTMLElement[] = [];
-  if (about.info) {
-    rows.push(h('li', null, h('div', null,
-      h('span', { class: 'about-meta' }, h('span', null, t.version), h('span', { class: 'about-ver' }, formatAboutVersion(about.info.build))),
-      about.canCopy ? h('div', { class: 'about-acts' },
-        h('button', { class: 'btn', 'data-dact': 'copy-version', 'data-fk': 'copy-version' }, t.copyVersion)) : null)));
-  }
-  if (about.canOpenDataDir) {
-    rows.push(h('li', null, h('div', null,
-      h('span', null, t.dataDir),
-      h('div', { class: 'about-acts' },
-        h('button', { class: 'btn', 'data-dact': 'open-data-dir', 'data-fk': 'open-data-dir' }, t.openDataDir)))));
-  }
-  if (about.canOpenLink) {
-    rows.push(h('li', null, h('div', null,
-      h('span', null, t.source),
-      h('div', { class: 'about-acts' },
-        h('button', { class: 'btn', 'data-dact': 'open-link', 'data-link': 'releases', 'data-fk': 'link:releases' }, t.releases),
-        h('button', { class: 'btn', 'data-dact': 'open-link', 'data-link': 'repo', 'data-fk': 'link:repo' }, t.project)))));
-  }
-  if (!rows.length) return null;
-  return h('section', { class: 'about', 'aria-labelledby': 'about-h' }, h('h2', { id: 'about-h' }, t.about), h('ul', { class: 'sets' }, rows));
+  const act = (label: string, dact: string, fk: string, link?: string) => h('button', { class: 'about-act', type: 'button', 'data-dact': dact, 'data-link': link, 'data-fk': fk }, label);
+  return h('footer', { class: 'about', 'aria-labelledby': 'about-h' }, h('h2', { id: 'about-h', class: 'unseen' }, t.about),
+    about.info ? h('span', { class: 'about-ver' }, 'OhMyTai ', formatAboutVersion(about.info.build)) : null,
+    about.info && about.canCopy ? act(t.copyVersion, 'copy-version', 'copy-version') : null,
+    about.canOpenDataDir ? act(t.openDataDir, 'open-data-dir', 'open-data-dir') : null,
+    about.canOpenLink ? [act(t.releases, 'open-link', 'link:releases', 'releases'), act(t.project, 'open-link', 'link:repo', 'repo')] : null);
 }
 
-/** `on` and `off`: how many apps are recorded and how many are not. `looks` and `data`: the parts about colours and about the records. */
+/**
+ * `on` and `off`: how many apps are recorded and how many are not. Two columns
+ * of the same height: what is recorded over what becomes of the records, and
+ * beside them `looks`, the parts about how the window speaks and looks.
+ */
 export function settingsPage(p: Preferences, on: number, off: number, locked: boolean, mismatch: boolean, looks: HTMLElement | null, why: string | null, about?: AboutView | null, data?: HTMLElement | null, websites?: HTMLElement | null): HTMLElement {
   const chosen = p.mode === 'selected';
   return h('main', { class: 'settings', id: 'app' }, scene(null, h('h1', { class: 'unseen' }, t.settings), notice(why),
-    h('div', { class: 'parts' }, h('div', { class: 'own' }, h('section', { 'aria-labelledby': 'rec-h' }, h('h2', { id: 'rec-h' }, t.recording), h('ul', { class: 'sets' },
+    h('div', { class: 'parts' }, h('div', { class: 'own' }, h('section', { class: 'group', 'aria-labelledby': 'rec-h' }, h('h2', { id: 'rec-h' }, t.recording), h('div', { class: 'pane' }, h('ul', { class: 'sets' },
       h('li', null, h('label', null, h('span', null, t.autostart), h('input', { class: 'switch', type: 'checkbox', role: 'switch', 'data-dact': 'autostart', 'data-fk': 'autostart', checked: p.autostart, disabled: locked })),
         mismatch ? h('p', { class: 'notice' }, icon('warn'), h('span', null, t.startupDiffers),
           h('button', { class: 'btn', 'data-dact': 'apply-autostart', 'data-fk': 'apply-autostart', disabled: locked }, p.autostart ? t.turnOn : t.turnOff)) : null),
       h('li', null, h('div', null, h('span', { id: 'mode-h' }, t.scope), h('div', { class: 'seg solid', role: 'group', 'aria-labelledby': 'mode-h' },
         MODES.map(([id, name]) => h('button', { 'data-dact': 'mode', 'data-mode': id, 'data-fk': `mode:${id}`, 'aria-pressed': String(p.mode === id), disabled: locked }, name()))))),
-      h('li', null, h('button', { 'data-dact': 'see', 'data-tab': chosen ? 'all' : 'off', 'data-fk': 'see' }, h('span', null, chosen ? t.pickedApps : t.offApps), h('span', { class: 'go' }, chosen ? on : off, icon('right')))), websites)), data), looks)),
-  h('div', { class: 'below' }, aboutSection(about)));
+      h('li', null, h('button', { 'data-dact': 'see', 'data-tab': chosen ? 'all' : 'off', 'data-fk': 'see' }, h('span', null, chosen ? t.pickedApps : t.offApps), h('span', { class: 'go' }, chosen ? on : off, icon('right')))), websites))), data), looks)),
+  h('div', { class: 'below' }, aboutLine(about)));
 }
 
 const list = (title: string, items: Child[]) => h('section', null, h('h2', null, title), h('ul', { class: 'facts' }, items.map((x) => h('li', null, x))));

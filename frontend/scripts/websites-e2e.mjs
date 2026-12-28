@@ -605,30 +605,40 @@ try {
     ui.on('pageerror', (e) => errors.push(e.message));
     await ui.goto(`${base}/desktop.html`);
     await ui.click('[data-page=settings]');
-    const row = ui.locator('li.web'), box = row.locator('[data-fk="web:typed"]');
-    await row.locator('.web-more').waitFor();
-    check('the row says which browser is connected', (await row.locator('.browsers > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join('; ') === 'Chrome 已连接; Edge 没连上 装扩展');
+    const row = ui.locator('li.web'), dialog = ui.locator('dialog.web-dialog'), box = dialog.locator('[data-fk="web:typed"]'), opener = row.locator('[data-fk="web:open"]');
+    const focused = () => ui.evaluate(() => document.activeElement?.dataset.fk ?? document.activeElement?.tagName);
+    await opener.waitFor();
+    const spaced = async (l) => (await l.allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join('; ');
+    check('the row says which browser is connected', (await spaced(row.locator('.web-state .br'))) === 'Chrome 已连接; Edge 没连上', await spaced(row.locator('.web-state .br')));
+    await opener.click();
+    await dialog.waitFor();
+    check('and its dialog says the same, with 装扩展 for the other one', (await spaced(dialog.locator('.browsers > li'))) === 'Chrome 已连接; Edge 没连上 装扩展', await spaced(dialog.locator('.browsers > li')));
     for (const [typed, listed] of [['https://bank.test/account?n=1', 'bank.test'], ['mail.test', 'mail.test']]) {
       await box.fill(typed);
       await box.press('Enter');
-      await row.locator('.omit li', { hasText: listed }).waitFor();
+      await dialog.locator('.omitted li', { hasText: listed }).waitFor();
       await until(`the box emptied after ${listed}`, async () => (await box.inputValue()) === '', 3000);
     }
-    check('a site added is listed by its name alone and the box is empty again', (await row.locator('.omit li span').allInnerTexts()).join() === 'hidden.test,bank.test,mail.test');
-    await row.locator('[data-fk="web:keep:bank.test"]').click();
+    check('a site added is listed by its name alone and the box is empty again', (await dialog.locator('.omitted li span').allInnerTexts()).join() === 'hidden.test,bank.test,mail.test');
+    await dialog.locator('[data-fk="web:keep:bank.test"]').click();
     await until('removed', async () => (await websites()).omit.join() === 'hidden.test,mail.test');
     await box.fill('nonsense');
-    // The row takes nothing while the removal is still being saved.
-    await until('ready', () => row.locator('[data-web=omit]').isEnabled());
+    // Nothing is taken while the removal is still being saved.
+    await until('ready', () => dialog.locator('[data-web=omit]').isEnabled());
     await box.press('Enter');
-    await ui.getByText('这不是网站的域名').waitFor();
-    check('what is no site is refused and stays in the box', (await box.inputValue()) === 'nonsense');
-    const tall = await row.locator('button').evaluateAll((all) => all.filter((b) => b.offsetHeight > 44).map((b) => b.textContent));
+    await dialog.locator('.why', { hasText: '这不是网站的域名' }).waitFor();
+    check('what is no site is refused, said in the dialog, and stays in the box', (await box.inputValue()) === 'nonsense');
+    // What opens the dialog is the row itself, and as tall as that.
+    const tall = await ui.locator('li.web button:not(.web-open), dialog.web-dialog button').evaluateAll((all) => all.filter((b) => b.offsetHeight > 44).map((b) => b.textContent));
+    await ui.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    check('Escape closes the dialog and the focus is back on the row', (await focused()) === 'web:open', await focused());
     await row.locator('[data-web=switch]').click();
     await until('off from the page', async () => !(await websites()).enabled);
-    await row.locator('.web-more').waitFor({ state: 'detached' });
+    await opener.waitFor({ state: 'detached' });
+    check('the switch opens no dialog, and switched off the row shows no browser', (await ui.locator('dialog[open]').count()) === 0 && (await row.locator('.web-state').count()) === 0);
     check('the switch in the page turns it off', !existsSync(join(profile, 'NativeMessagingHosts', 'ohmytai.sites.json')));
-    check('no button of the row is stretched, and the page has no errors', tall.length === 0 && errors.length === 0, [...tall, ...errors].join(' '));
+    check('no button of the row or the dialog is stretched, and the page has no errors', tall.length === 0 && errors.length === 0, [...tall, ...errors].join(' '));
     // A damaged sites.json is set aside: the page says so, and the switch is off.
     await stopBridge();
     writeFileSync(join(data, 'sites.json'), '{');
@@ -638,11 +648,14 @@ try {
     await row.locator('.notice').waitFor();
     check('a damaged list is said to be gone, and the switch is off', (await row.locator('.notice').innerText()).includes('已经清空') && !(await row.locator('[data-web=switch]').isChecked()) && !(await websites()).enabled);
     await row.locator('[data-web=switch]').click();
-    await row.locator('.web-more').waitFor();
+    await opener.click();
     await box.fill('例子.测试');
     await box.press('Enter');
-    await row.locator('.omit li', { hasText: 'xn--fsqu00a.xn--0zwm56d' }).waitFor();
-    check('a name in another script can be left out', (await websites()).omit.join() === 'xn--fsqu00a.xn--0zwm56d' && (await row.locator('.notice').count()) === 0);
+    await dialog.locator('.omitted li', { hasText: 'xn--fsqu00a.xn--0zwm56d' }).waitFor();
+    check('a name in another script can be left out', (await websites()).omit.join() === 'xn--fsqu00a.xn--0zwm56d' && (await ui.locator('li.web .notice, dialog.web-dialog .notice').count()) === 0);
+    await dialog.locator('[data-fk="web:close"]').click();
+    await dialog.waitFor({ state: 'detached' });
+    check('the × closes the dialog too, with the focus on the row', (await focused()) === 'web:open', await focused());
   } finally {
     await window.close();
   }

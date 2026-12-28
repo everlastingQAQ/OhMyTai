@@ -9,7 +9,7 @@ import { onLanguage } from '../i18n/lang.ts';
 import { both, words } from '../i18n/words.ts';
 import { calendar } from '../ui/calendar.ts';
 import { h, type Child } from '../ui/dom.ts';
-import { icon } from '../ui/icons.ts';
+import { icon, type IconName } from '../ui/icons.ts';
 import { HostError, type ExportAsk, type Ref, type Transport } from './host.ts';
 
 type Op = 'backup' | 'export' | 'inspect' | 'restore';
@@ -93,15 +93,16 @@ const t = words({
   io: both('读写文件出错', 'Couldn’t read or write the file'),
 
   data: both('数据', 'Data'),
-  backupRow: both('备份全部数据', 'Back up all data'),
-  restoreRow: both('从备份恢复', 'Restore from backup'),
-  csvRow: both('导出 CSV 表格', 'Export CSV'),
-  backup: both('备份…', 'Back up…'),
-  restore: both('恢复…', 'Restore…'),
+  // The row: what it is for, and its three buttons.
+  keeping: both('备份与导出', 'Backup and export'),
+  backup: both('备份', 'Back up'),
+  restore: both('恢复', 'Restore'),
+  // In English the row has room for one word; the button is still named in full.
+  table: both('导出表格', 'Export'),
+  tableName: both('导出表格', 'Export table'),
   rescue: both('从备份恢复…', 'Restore from backup…'),
   export: both('导出…', 'Export…'),
   progress: both('进度', 'Progress'),
-  note: both('备份和表格里有使用记录', 'Backups and CSV files hold your usage records'),
 
   cancel: both('取消', 'Cancel'),
   replace: both('替换', 'Replace'),
@@ -169,10 +170,20 @@ export function createData(deps: DataDeps): DataSection {
     b.addEventListener('click', act);
     return b;
   };
-  const backup = button('backup', '', () => void start('backup', (ref) => deps.transport.backup!(ref)));
+  /** One of the three of the row: a picture and a word. */
+  const rowButton = (op: string, art: IconName, act: () => void) => {
+    const b = button(op, '', act), name = h('span', null);
+    b.replaceChildren(icon(art), name);
+    return { b, name };
+  };
+  const three = [
+    rowButton('backup', 'download', () => void start('backup', (ref) => deps.transport.backup!(ref))),
+    rowButton('restore', 'restore', () => choose()),
+    rowButton('export', 'table', () => askExport()),
+  ] as const;
+  const [backup, restore, csv] = [three[0].b, three[1].b, three[2].b];
   const choose = () => void start('inspect', (ref) => deps.transport.chooseBackup!(ref));
-  const restore = button('restore', '', choose), over = button('rescue', '', choose);
-  const csv = button('export', '', askExport);
+  const over = button('rescue', '', choose);
   /** Where the job's course and end are told: in 设置, and under the other button. */
   const told = () => {
     const say = h('span', null), mark = h('span', { class: 'data-mark' }), bar = h('progress', null);
@@ -189,22 +200,20 @@ export function createData(deps: DataDeps): DataSection {
   };
   const here = told(), there = told();
   const below = h('div', { class: 'rescue' }, there.line, there.bar);
-  const title = h('h2', { id: 'data-h' }), note = h('p', { class: 'note' });
-  const rows = [backup, restore, csv].map((b) => [h('span', null), b] as const);
-  const el = h('section', { class: 'data', 'aria-labelledby': 'data-h' }, title,
-    h('ul', { class: 'sets' }, rows.map(([name, b]) => h('li', null, h('div', null, name, b)))),
-    here.line, here.bar, note);
+  const title = h('h2', { id: 'data-h' }), keeping = h('span', { id: 'data-row' });
+  const el = h('section', { class: 'group data', 'aria-labelledby': 'data-h' },
+    title,
+    h('div', { class: 'pane' }, keeping, h('div', { class: 'jobs', role: 'group', 'aria-labelledby': 'data-row' }, three.map((x) => x.b))),
+    h('div', { class: 'data-state' }, here.line, here.bar));
 
   /** The section is built once; its words follow the language. */
   function label(): void {
     title.textContent = t.data;
-    [t.backupRow, t.restoreRow, t.csvRow].forEach((name, i) => { rows[i]![0].textContent = name; });
-    backup.textContent = t.backup;
-    restore.textContent = t.restore;
+    keeping.textContent = t.keeping;
+    [t.backup, t.restore, t.table].forEach((name, i) => { three[i]!.name.textContent = name; });
+    csv.setAttribute('aria-label', t.tableName);
     over.textContent = t.rescue;
-    csv.textContent = t.export;
     for (const { bar } of [here, there]) bar.setAttribute('aria-label', t.progress);
-    note.textContent = t.note;
   }
 
   function draw(): void {

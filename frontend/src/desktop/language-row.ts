@@ -8,6 +8,7 @@ import { h } from '../ui/dom.ts';
 
 const t = words({
   title: both('语言', 'Language'),
+  row: both('界面语言', 'Display language'),
   system: both('跟随系统', 'Match Windows'),
   failed: both('没改成，再试一次', 'Couldn’t change it. Try again'),
 });
@@ -27,9 +28,12 @@ export function createLanguageRow(choose: (choice: string) => Promise<unknown>, 
   let sending = false;
   const title = h('h2', { id: 'language-h' });
   const buttons = CHOICES.map(([id]) => h('button', { type: 'button', 'data-language': id, 'data-fk': `language:${id}` }));
-  const el = h('section', { class: 'language', 'aria-labelledby': 'language-h' }, h('header', null, title, h('div', { class: 'seg solid', role: 'group', 'aria-labelledby': 'language-h' }, buttons)));
+  const name = h('span', null);
+  const el = h('section', { class: 'group language', 'aria-labelledby': 'language-h' }, title,
+    h('div', { class: 'pane' }, name, h('div', { class: 'seg solid', role: 'group', 'aria-labelledby': 'language-h' }, buttons)));
   const word = () => {
     title.textContent = t.title;
+    name.textContent = t.row;
     buttons.forEach((b, i) => { b.textContent = CHOICES[i]![1](); });
   };
   word();

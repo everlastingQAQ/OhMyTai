@@ -40,7 +40,7 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
     });
     await page.goto(`${base}/desktop.html`);
     await page.click('[data-page=settings]');
-    await page.locator('li.web .web-more').waitFor();
+    await page.locator('li.web [data-fk="web:open"]').waitFor();
     return page;
   }
 
@@ -50,7 +50,12 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
   const button = (p, act) => dialog(p).locator(`[data-guide="${act}"]`);
   const focused = (p) => p.evaluate(() => document.activeElement?.dataset.guide ?? document.activeElement?.dataset.fk ?? document.activeElement?.tagName);
   const clipboard = (p) => p.evaluate(() => navigator.clipboard.readText());
-  const open = async (p, id) => { await p.click(`li.web [data-fk="web:guide:${id}"]`); await dialog(p).waitFor(); };
+  /** 网站's own dialog, where the guide is started from and which it hands back to. */
+  const sites = (p) => p.locator('dialog.web-dialog');
+  const show = async (p) => { if (!(await sites(p).count())) await p.click('li.web [data-fk="web:open"]'); await sites(p).waitFor(); };
+  const open = async (p, id) => { await show(p); await p.click(`dialog.web-dialog [data-fk="web:guide:${id}"]`); await dialog(p).waitFor(); };
+  /** How many dialogs, and with them backdrops, are up. */
+  const up = (p) => p.locator('dialog[open]').count();
   const copied = (p, want) => until(`${want} copied`, async () => (await clipboard(p)) === want && (await said(p)).includes('已经复制好了'), 4000).then(() => true, () => false);
   const fits = (p) => dialog(p).evaluate((d) => {
     const r = d.getBoundingClientRect(), wide = [...d.querySelectorAll('*')].filter((e) => !e.closest('.sk-field') && e.getBoundingClientRect().right > r.right + 0.5);
@@ -80,9 +85,11 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
     const folder = (await call('websites.get')).folder;
     const page = await settings();
     await page.click('[data-look="day"]');
-    const rows = () => page.locator('li.web .browsers > li').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ')).join('; '));
-    check('each browser that is not connected has one button, and nothing more is told there', (await rows()) === 'Chrome 没连上 装扩展; Edge 没连上 装扩展' && (await page.locator('li.web :is(ol, code)').count()) === 0, await rows());
+    const rows = () => sites(page).locator('.browsers > li').allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ')).join('; '));
+    await show(page);
+    check('each browser that is not connected has one button, and nothing more is told there', (await rows()) === 'Chrome 没连上 装扩展; Edge 没连上 装扩展' && (await sites(page).locator(':is(ol, code)').count()) === 0, await rows());
     await open(page, 'chrome');
+    check('the guide takes the place of the dialog: one backdrop', (await up(page)) === 1 && (await sites(page).count()) === 0, `${await up(page)}`);
     check('it opens at step 1 with the address copied and the focus on 下一步', (await title(page)) === '打开扩展页' && await copied(page, 'chrome://extensions') && (await focused(page)) === 'next'
       && (await said(page)).includes('1 / 4') && await page.getByRole('dialog', { name: '在 Chrome 里装扩展' }).count() === 1);
     for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
@@ -146,7 +153,11 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
     await open(other, 'edge');
     await other.keyboard.press('Escape');
     await dialog(other).waitFor({ state: 'detached' });
-    check('Escape closes it and the focus is back on 装扩展', (await focused(other)) === 'web:guide:edge', await focused(other));
+    await sites(other).waitFor();
+    check('Escape closes it, the dialog is back and the focus is on 装扩展', (await focused(other)) === 'web:guide:edge' && (await up(other)) === 1, `${await focused(other)}, ${await up(other)}`);
+    await other.keyboard.press('Escape');
+    await sites(other).waitFor({ state: 'detached' });
+    check('and Escape again closes that one, with the focus on the row', (await focused(other)) === 'web:open', await focused(other));
     await other.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); });
     await open(other, 'edge');
     await until('said', async () => (await said(other)).includes('没复制上'), 3000);
@@ -173,13 +184,16 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
       && !(await button(late, 'back').isVisible()) && !(await dialog(late).locator('.sk').count()));
     await button(page, 'next').click();
     await dialog(page).waitFor({ state: 'detached' });
-    check('完成 closes it, the row says 已连接 and offers it no more', (await rows()) === 'Chrome 已连接; Edge 没连上 装扩展' && (await focused(page)) === 'web:switch', `${await rows()}; ${await focused(page)}`);
+    await sites(page).waitFor();
+    check('完成 closes it, the dialog says 已连接 and offers it no more', (await rows()) === 'Chrome 已连接; Edge 没连上 装扩展' && (await focused(page)) === 'web:close' && (await up(page)) === 1, `${await rows()}; ${await focused(page)}`);
+    const brief = (await page.locator('li.web .web-state .br').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join('; ');
+    check('and the row behind it says so too', brief === 'Chrome 已连接; Edge 没连上', brief);
     await button(late, 'next').click();
     // Leaving the page takes the dialog with it.
     await open(late, 'edge');
     await late.evaluate(() => history.back());
     await dialog(late).waitFor({ state: 'detached' });
-    check('leaving 设置 closes it, and the pages have no errors', errors.length === 0, errors.join(' '));
+    check('leaving 设置 closes it, and the pages have no errors', (await up(late)) === 0 && errors.length === 0, errors.join(' '));
     // ---------- closed by something else than the person ----------
     // Last: what closes one page's dialog here closes every page's.
     const cut = await settings();
@@ -187,11 +201,16 @@ export async function guideChecks({ executablePath, base, out, check, until, cal
     await open(cut, 'edge');
     await cut.evaluate(() => fetch('/bridge/drop', { method: 'POST' }));
     await dialog(cut).waitFor({ state: 'detached' });
-    check('a lost connection closes it, and the focus is on 装扩展 again once the row is back', await back('web:guide:edge'), await focused(cut));
+    check('a lost connection closes it, and the focus is on the row again once it is back', (await back('web:open')) && (await up(cut)) === 0, await focused(cut));
     await open(cut, 'edge');
     await call('websites.update', { enabled: false });
     await dialog(cut).waitFor({ state: 'detached' });
-    check('the switch turned off elsewhere closes it, and the focus is on the switch', await back('web:switch'), await focused(cut));
+    check('the switch turned off elsewhere closes it, and the focus is on the switch', (await back('web:switch')) && (await up(cut)) === 0, await focused(cut));
+    await call('websites.update', { enabled: true });
+    await show(cut);
+    await call('websites.update', { enabled: false });
+    await sites(cut).waitFor({ state: 'detached' });
+    check('and likewise the dialog of 网站 itself', await back('web:switch'), await focused(cut));
     await call('websites.update', { enabled: true });
     check('and the pages have still no errors', errors.length === 0, errors.join(' '));
     await cut.context().close();

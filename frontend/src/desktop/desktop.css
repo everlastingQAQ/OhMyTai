@@ -101,14 +101,27 @@
 [data-wait] .below > * { animation: show .25s .12s ease-out backwards; }
 
 /* ---------- 设置 ---------- */
-.parts { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 620px); gap: 36px 88px; justify-content: space-between; align-items: start; padding-top: 8px; }
-.parts h2 { min-height: 34px; align-items: center; }
-.sets { font-size: 16px; }
+/* Four cards: 记录, 数据, 外观, 语言. In one column they follow each other in that
+   order, which is also the order of the Tab key; where there is room for two
+   they are laid out further down. All of it is in sight in the window as it
+   opens. */
+.settings .below { display: flex; flex-direction: column; padding-top: 0; padding-bottom: 20px; }
+.settings .scene:has(> .parts) { padding-top: 0; }
+.parts { display: grid; grid-template-columns: minmax(0, 640px); justify-content: center; gap: 22px; padding-top: 14px; }
+.parts > :is(.own, .beside) { display: contents; }
+.parts .group { min-width: 0; }
+.group > h2, .group > header h2 { margin: 0 0 8px 4px; font-size: 15px; font-weight: 700; line-height: 22px; }
+.pane { border-radius: 16px; background: var(--veil); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent); }
+.group > .pane { padding: 4px 20px; }
 .settings .notice { margin-bottom: 8px; }
 .sets li + li { border-top: 1px solid var(--line); }
-.sets li > :is(label, div, button) { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 60px; text-align: left; }
+/* The rows share the height of a card that is taller than they are. */
+.sets { display: flex; flex-direction: column; }
+.sets li:not([hidden]) { display: flex; flex: 1 0 auto; flex-direction: column; }
+.sets li > :first-child { flex: 1 0 auto; align-content: center; }
+.sets li > :is(label, div, button) { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 58px; text-align: left; }
 .sets label { cursor: pointer; }
-.sets .notice { margin: -4px 0 12px; }
+.sets .notice { margin: 0 0 12px; }
 /* In English a choice may have to go under what it is called. */
 :root:lang(en) .sets li > div:has(> .seg) { flex-wrap: wrap; gap: 4px 16px; padding: 10px 0; }
 :root:lang(en) .sets li > div > .seg { margin-left: auto; }
@@ -118,64 +131,55 @@ button:hover > .go { color: var(--deep); translate: 2px; }
 .seg.solid { padding: 3px; border-radius: 10px; background: var(--tint); }
 .seg.solid button { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 15px; color: var(--deep); }
 .seg.solid button[aria-pressed=true], .seg.solid button[aria-pressed=true]:hover:enabled { background: var(--solid); color: #fff; }
-/* 网站: the switch, and what is left to do in a browser. */
-.web small { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
-.web label > span { padding: 9px 0; }
-.sets li.web > .web-more { display: grid; justify-content: stretch; gap: 12px; min-height: 0; padding-bottom: 14px; font-size: 14px; line-height: 20px; }
-.web .browsers { display: grid; gap: 4px; }
-.web .browsers li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 32px; border: 0; }
-.web .browsers li > span:first-child { min-width: 58px; }
-.web .state { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
-.web .state.ok { color: var(--deep); }
-.web .state i { width: 8px; height: 8px; border-radius: 50%; background: var(--main); }
-.web .browsers .btn { margin-left: auto; }
-/* What a row of the list does with a button of its own is not for those within. */
-.web .web-more li > button { width: auto; min-height: 0; }
-.web .omit { display: grid; gap: 8px; }
-.web .omit ul { display: flex; flex-wrap: wrap; gap: 6px; }
-.web .omit li { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border: 0; border-radius: 8px; background: var(--tint); }
-.web .omit li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.web .omit li button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-2); }
-.web .omit li button:hover:enabled { background: var(--tint-2); color: var(--deep); }
-.web .omit li .i { width: 14px; height: 14px; }
-.web .omit form { display: flex; gap: 8px; }
-.web .omit .box { flex: 1; min-width: 0; }
+
+/* 网站: what opens its dialog, and beside it the switch. */
+.sets li > div.web-row { gap: 12px; }
+.web-open { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 58px; text-align: left; }
+.web-name { flex: 1 0 auto; padding: 8px 0; }
+.web-name > span { display: block; }
+.web-name small { display: block; font-size: 13px; line-height: 18px; color: var(--ink-2); }
+.web-state { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 2px 14px; font-size: 14px; color: var(--ink-2); }
+.web-state .br { display: inline-flex; align-items: center; gap: 6px; }
+.br i, .web-dialog .state i { width: 7px; height: 7px; border-radius: 50%; background: var(--main); }
+/* A ring where nothing is connected. */
+.br:not(.ok) i, .web-dialog .state:not(.ok) i { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 .web .btn:disabled { opacity: .5; cursor: default; }
 
-/* The left column: what is recorded, and what becomes of the records. */
-.parts > .own { display: grid; gap: 28px; }
-.data .note { margin-top: 6px; }
-.data-say { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: 24px; font-size: 14px; }
+/* 数据: one row with three buttons (the row itself is laid out as 语言's, in
+   language.css), and under its card how a job goes. */
+.data { position: relative; }
+.jobs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 10px; margin-left: auto; }
+.jobs .btn { height: 34px; border-radius: 10px; }
+/* It takes no room: nothing moves when it comes. */
+.data-state { position: absolute; top: 100%; right: 4px; left: 4px; padding-top: 6px; }
+.data-say { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 14px; }
 .data-say[hidden] { display: none; }
 .data-say.bad { color: var(--warm); }
 .data-say .i { flex: none; width: 17px; height: 17px; }
 .data-mark:empty { display: none; }
-.rescue .data-say { justify-content: center; }
+.rescue .data-say { justify-content: center; margin-top: 4px; }
 .data progress, .rescue progress { display: block; width: 100%; height: 4px; margin: 4px 0 2px; accent-color: var(--main); }
 .data progress[hidden], .rescue progress[hidden] { display: none; }
-.about { max-width: 460px; }
-.about h2 { min-height: 34px; align-items: center; }
-.about .sets li > div { flex-wrap: wrap; gap: 10px 16px; padding: 12px 0; }
-.about-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
-.about-ver { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.about-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
-.looks header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+/* 外观 */
+.looks > .pane { padding: 18px 20px 20px; }
+.modes { display: flex; }
+.modes button { flex: 1 1 auto; justify-content: center; }
 /* The five in English are wider than a narrow window. */
 :root:lang(en) .looks .seg { flex-wrap: wrap; }
-.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 14px; }
-.theme { transition: opacity .15s; }
+.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+.theme { min-width: 0; transition: opacity .15s; }
 /* It never shows as things are; whoever looks after it sees it well. */
 .idle:not(:hover, :focus-within) { opacity: .5; }
 .mini { position: relative; overflow: hidden; border-radius: 12px; background: linear-gradient(in oklab, var(--top), var(--middle) 46%, var(--foot) 82%); box-shadow: 0 0 0 1px color-mix(in srgb, #000 9%, transparent), 0 6px 20px color-mix(in srgb, #0a1630 14%, transparent); }
 .mini svg { display: block; width: 100%; }
-.mini b { position: absolute; left: 6.7%; top: 24%; font: 700 clamp(20px, 2.3vw, 30px)/1.2 var(--round); color: var(--ink); }
+.mini b { position: absolute; left: 6.7%; top: 24%; font: 700 clamp(20px, 2vw, 26px)/1.2 var(--round); color: var(--ink); }
 /* The sun, or the moon. */
 .mini > i { --halo: #fffaf0; position: absolute; left: 53%; top: 12%; width: 30%; aspect-ratio: 1; border-radius: 50%;
   background: radial-gradient(closest-side, #fff3cf 20%, #ffe6aa 23%, color-mix(in srgb, var(--halo) 78%, transparent) 25%, color-mix(in srgb, var(--halo) 34%, transparent) 48%, transparent); }
 .mini.dark > i { --halo: color-mix(in srgb, var(--wash) 34%, transparent); background: radial-gradient(closest-side, #fffdf6 20%, #f3ecd9 23%, var(--halo) 25%, color-mix(in srgb, var(--halo) 40%, transparent) 48%, transparent); }
-.swatches { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 4px; margin: 14px 2px 0; }
-.swatches button { width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); transition: scale .12s; }
+.swatches { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 4px; margin: 12px 2px 0; }
+.swatches button { width: 22px; height: 22px; border-radius: 50%; background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); transition: scale .12s; }
 .swatches button:hover { scale: 1.12; }
 .swatches [aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swatches button:focus-visible { border-radius: 50%; outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -186,6 +190,12 @@ button:hover > .go { color: var(--deep); translate: 2px; }
 .range { appearance: none; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--track)); cursor: pointer; }
 .range::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: var(--at); box-shadow: 0 0 0 1px color-mix(in srgb, #000 16%, transparent), 0 1px 4px color-mix(in srgb, #000 24%, transparent); }
 .range:focus-visible { outline-offset: 8px; }
+
+/* 关于: one line at the foot, at the bottom of the window where there is room. */
+.about { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 22px; margin-top: auto; padding: 46px 4px 0; font-size: 14px; }
+.about-ver { min-width: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.about-act { min-height: 28px; border-radius: 6px; color: var(--deep); }
+.about-act:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- the first run ---------- */
 .consent .below { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-top: 18px; }
@@ -278,6 +288,34 @@ button:hover > .go { color: var(--deep); translate: 2px; }
 .export .data-range { font-variant-numeric: tabular-nums; }
 .export .note { margin-top: 4px; }
 
+/* 网站: what is recorded, the browsers, and what is left out. */
+.web-dialog[open] { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.web-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.web-dialog header .ico { margin-right: -6px; }
+.web-only { margin-top: 4px; font-size: 14px; color: var(--ink-2); }
+.web-trouble { display: grid; gap: 8px; margin-top: 12px; }
+.web-trouble:empty { display: none; }
+.web-dialog .browsers { margin-top: 8px; }
+.web-dialog .browsers li { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; min-height: 50px; }
+.web-dialog .browsers li + li { border-top: 1px solid var(--line); }
+.web-dialog .browsers li > span:first-child { margin-right: auto; }
+.web-dialog .state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); }
+.web-dialog h3 { margin: 16px 0 8px; font-size: 15px; font-weight: 600; }
+.web-dialog form { display: flex; gap: 10px; }
+.web-dialog .box { flex: 1; min-width: 0; height: 36px; margin: 0; font-size: 15px; }
+.web-dialog form .btn { height: 36px; }
+.web-dialog .why { min-height: 0; }
+.web-dialog .why:empty { display: none; }
+/* A long list scrolls by itself. */
+.omitted { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; max-height: min(168px, 26vh); margin-top: 10px; padding: 3px; overflow: hidden auto; }
+.omitted[hidden] { display: none; }
+.omitted li { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--tint); font-size: 14px; }
+.omitted li span { overflow: hidden; max-width: 220px; text-overflow: ellipsis; white-space: nowrap; }
+.omitted li button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-2); }
+.omitted li button:hover:enabled { background: var(--tint-2); color: var(--deep); }
+.omitted li .i { width: 14px; height: 14px; }
+.web-dialog .btn:disabled { opacity: .5; cursor: default; }
+
 /* The guide to the extension: a step, a sketch of the browser, what to press. */
 .guide[open] { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px 22px 18px; }
 .guide header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -330,9 +368,35 @@ button:hover > .go { color: var(--deep); translate: 2px; }
 }
 
 /* ---------- sizes ---------- */
+/* Two columns: 记录 beside 外观, under them 数据 beside 语言, as rows of one grid,
+   so the cards of a row begin and end together. */
+@media not (max-width: 1080px) {
+  /* A heading; four rows for 外观's choice of modes, its previews, their dots and
+     what the colour sliders add; a heading; the lower cards. 记录's rows fill the
+     first three of the four and so stay put when the sliders open. A card that
+     is taller than 外观's content makes the dots' row taller, under the dots. */
+  .parts { grid-template-columns: repeat(2, minmax(0, 660px)); grid-template-rows: auto minmax(min-content, 0px) minmax(min-content, 0px) auto auto auto auto; justify-content: space-between; gap: 0 28px; }
+  .parts .group { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+  .parts > .own > .group { grid-column: 1; }
+  .parts > .beside > .group { grid-column: 2; }
+  .parts > .own > .group:first-child, .parts .looks { grid-row: 1 / 6; }
+  .parts .data, .parts .language { grid-row: 6 / 8; }
+  .parts .data > h2, .parts .language > h2 { margin-top: 22px; }
+  .parts > .own > .group:first-child > .pane, .looks > .pane { display: grid; grid-row: 2 / 6; grid-template-rows: subgrid; }
+  .parts > .own > .group:first-child > .pane { grid-template-columns: minmax(0, 1fr); }
+  .own .sets { grid-row: 1 / 4; }
+  .looks > .pane { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; padding-bottom: 4px; }
+  .looks .modes { grid-column: 1 / -1; grid-row: 1; align-self: start; }
+  .looks .themes { display: contents; }
+  .looks .theme { display: grid; grid-row: 2 / 5; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; margin-top: 18px; }
+  .looks .theme > * { align-self: start; }
+  .looks .swatches { margin-bottom: 16px; }
+  .looks .sliders:not([hidden]) { margin: -2px 2px 16px; }
+}
+/* One column, which is scrolled. */
 @media (max-width: 1080px) {
-  .parts { grid-template-columns: minmax(0, 620px); }
-  .about { max-width: 620px; }
+  .settings .about { width: 100%; max-width: 640px; margin-inline: auto; padding-top: 24px; }
+  .data-state { position: static; }
 }
 @media (max-width: 1000px) {
   .apps .below { grid-template-columns: 172px minmax(0, 1fr); column-gap: 44px; }
@@ -356,6 +420,14 @@ button:hover > .go { color: var(--deep); translate: 2px; }
   .shelves .apart { margin-top: 0; }
   :root:lang(en) .apps .below { grid-template-columns: minmax(0, 1fr); }
 }
+/* No room beside 网站 for how its browsers stand: that goes under it. */
+@media (max-width: 480px) {
+  .sets li > div.web-row { align-items: flex-start; }
+  .web-row > .switch { margin-top: 17px; }
+  .web-open { flex-wrap: wrap; }
+  .web-name { flex: 1 1 0; min-width: 0; }
+  .web-state { flex-basis: 100%; order: 1; justify-content: flex-start; padding-bottom: 8px; }
+}
 /* No room for an English category beside a name: it goes under it. */
 @media (max-width: 480px) {
   :root:lang(en) .grid li { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; padding-bottom: 8px; }
@@ -377,5 +449,8 @@ button:hover > .go { color: var(--deep); translate: 2px; }
   .switch:checked { background: Highlight; forced-color-adjust: none; }
   .opt:has(:checked) { outline: 2px solid Highlight; }
   .facts li::before { background: CanvasText; forced-color-adjust: none; }
+  .br i, .web-dialog .state i { background: CanvasText; forced-color-adjust: none; }
+  .br:not(.ok) i, .web-dialog .state:not(.ok) i { background: none; box-shadow: inset 0 0 0 1.5px CanvasText; }
+  .pane { border: 1px solid; }
   .banner, .notice, dialog, .menu { border: 1px solid; }
 }
