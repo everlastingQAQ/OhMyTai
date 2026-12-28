@@ -19,6 +19,8 @@ Requires Node ≥ 22.18. Run `npm ci` once.
 | `npm run check-sample -- [--v2] <file.json \| dir>…` | validate and reconcile V1 or V2 day files with the app's own parser; a directory means its `*YYYY-MM-DD.json` files; `--v2` refuses anything but V2 |
 | `npm run e2e -- --out <dir> [--part <names>] [--only <text>] [--jobs <n>] [--samples <dir>]` | browser checks of 概览 and the pages of single apps, plus screenshots, several at a time (Chromium from `CHROME_PATH` or the Playwright cache). They are in `scripts/e2e/`: `pages`, `light`, `days`, `v2` and `spans`; `--part` runs only some of these, so that several runs can go on side by side, and `--only` the checks whose name contains the text |
 | `node scripts/desktop-e2e.mjs`, `node scripts/preferences-e2e.mjs` | the whole window against the real background, see below |
+| `node scripts/edits-e2e.mjs` | correcting recorded time in 时间轴, against the real background (`--bridge` and `--out` as for the two above) |
+| `node scripts/suggest-e2e.mjs` | suggested categories on 应用, against the real background (`--bridge` and `--out` likewise) |
 | `node scripts/sky.mjs` | draws the clouds and stars in `src/sky/` anew |
 
 `scripts/serve.mjs` is a read-only preview server for `dist/`. It has no data API.

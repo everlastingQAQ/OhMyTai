@@ -48,6 +48,21 @@ func isBuiltin(id string) bool {
 	return slices.ContainsFunc(builtin, func(c Category) bool { return c.ID == id })
 }
 
+// StoredCategory is the ID of the category a record was stored with: records
+// spell the five every installation begins with in small letters.
+func StoredCategory(word string) string {
+	for _, c := range builtin {
+		if strings.EqualFold(c.ID, word) {
+			return c.ID
+		}
+	}
+	return Uncategorized
+}
+
+// ValidCategoryID: one of the five every installation begins with, or an ID
+// the page makes for one of the user's own.
+func ValidCategoryID(id string) bool { return isBuiltin(id) || ownID.MatchString(id) }
+
 func (s Settings) categories() []Category {
 	if s.Categories == nil {
 		return builtin
@@ -66,6 +81,13 @@ func (s Settings) Known(id string) string {
 		return id
 	}
 	return Uncategorized
+}
+
+// AsShipped: the user still has this one of the five under its own name, so it
+// still means what it says.
+func (s Settings) AsShipped(id string) bool {
+	i := slices.IndexFunc(builtin, func(c Category) bool { return c.ID == id })
+	return i >= 0 && slices.ContainsFunc(s.categories(), func(c Category) bool { return c.ID == id && c.Name == builtin[i].Name })
 }
 
 func validCategories(list []Category) bool {

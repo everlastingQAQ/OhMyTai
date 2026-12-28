@@ -6,6 +6,7 @@ package ui
 // Options for Run.
 type Options struct {
 	Build    string
+	Panel    bool
 	Activate func() int
 }
 

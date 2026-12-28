@@ -62,3 +62,13 @@ func TestLegacyHistoricalNameCollisionAndMissingCatalog(t *testing.T) {
 	}
 	t.Log("T02/T15 distinct_legacy_labels=3 missing_metadata_fallback=1 leaked_storage_keys=0 rewritten_history=0")
 }
+
+// Two names of the history that differ by case stay themselves, whichever of
+// them a day has; only a current name makes an old one give way.
+func TestOldNamesDifferingByCaseKeepThemselves(t *testing.T) {
+	r := &registry{labels: map[string]string{"OMT-x": "Editor"}}
+	both := []activity.Target{{Kind: "app", Name: "QQ"}, {Kind: "app", Name: "qq"}, {Kind: "app", Name: "editor"}}
+	if got := r.names(both); len(got) != 1 || got["editor"] != "editor 历史" {
+		t.Errorf("names = %q", got)
+	}
+}

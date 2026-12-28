@@ -10,6 +10,7 @@ import (
 	"image/png"
 
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/lang"
 )
 
 // No OS enumeration or real file, PID, package, icon or application data.
@@ -30,10 +31,10 @@ var fixtures = map[string]struct {
 	"Preview":  {11, appid.Classic("studio.preview.exe", "", "")},
 }
 
-func fixtureChoices(names ...string) []appid.Choice {
+func fixtureChoices(l lang.Lang, names ...string) []appid.Choice {
 	out := make([]appid.Choice, 0, len(names))
 	for _, name := range names {
-		choice := appid.SuggestChoice(fixtures[name].id, "")
+		choice := appid.SuggestChoice(fixtures[name].id, "", l)
 		switch name {
 		case "One":
 			choice.Hint = "Viewer · Example One"

@@ -2,6 +2,8 @@
 // down once, for lake blue; any other choice turns them to its hue in OKLCH,
 // where a colour keeps its lightness, so whatever can be read stays readable.
 
+import { both, words } from '../i18n/words.ts';
+
 /** What was chosen for one of the two themes: a hue of the accent (0–359) and how rich all is, in percent. */
 export interface Tint { hue: number; rich: number }
 
@@ -10,9 +12,15 @@ export const HOME: Tint = { hue: 222, rich: 100 };
 export const same = (a: Tint, b: Tint): boolean => a.hue === b.hue && a.rich === b.rich;
 
 /** To choose from without a thought. */
+const named = words({
+  lake: both('湖蓝', 'Lake'), indigo: both('靛蓝', 'Indigo'), lilac: both('丁香', 'Lilac'), rose: both('玫瑰', 'Rose'),
+  apricot: both('杏', 'Apricot'), moss: both('苔绿', 'Moss'), pine: both('松绿', 'Pine'), graphite: both('石墨', 'Graphite'),
+});
+const preset = (id: keyof typeof named, tint: Tint): [string, Tint] => Object.defineProperty(['', tint] as [string, Tint], 0, { enumerable: true, get: () => named[id] });
+/** Each name is in the language of the moment it is read. */
 export const PRESETS: readonly (readonly [name: string, tint: Tint])[] = [
-  ['湖蓝', HOME], ['靛蓝', { hue: 265, rich: 100 }], ['丁香', { hue: 300, rich: 100 }], ['玫瑰', { hue: 350, rich: 100 }],
-  ['杏', { hue: 60, rich: 100 }], ['苔绿', { hue: 125, rich: 100 }], ['松绿', { hue: 160, rich: 100 }], ['石墨', { hue: 240, rich: 14 }],
+  preset('lake', HOME), preset('indigo', { hue: 265, rich: 100 }), preset('lilac', { hue: 300, rich: 100 }), preset('rose', { hue: 350, rich: 100 }),
+  preset('apricot', { hue: 60, rich: 100 }), preset('moss', { hue: 125, rich: 100 }), preset('pine', { hue: 160, rich: 100 }), preset('graphite', { hue: 240, rich: 14 }),
 ];
 
 // ---------- the numbers behind a colour ----------
@@ -67,11 +75,11 @@ const SKY = { day: 235, night: 270 }, PINK = 330;
 /** What the sky colours, and what the accent does. */
 const PAINT = {
   day: {
-    sky: { ink: '#1f2d38', grey: '#44535f', low: '#35424d', more: '#10222b', dim: '#42608e', wash: '#ffffff', card: '#ffffff', toast: '#1f2d38' },
+    sky: { ink: '#1f2d38', grey: '#44535f', low: '#35424d', more: '#10222b', wash: '#ffffff', card: '#ffffff', toast: '#1f2d38' },
     accent: { main: '#387b92', bold: '#1d4e61', bolder: '#113442', solid: '#387b92', mark: '#387b92' },
   },
   night: {
-    sky: { ink: '#eef3fc', grey: '#d8e0f0', low: '#bfcae0', more: '#f3f9ff', dim: '#050a1c', wash: '#b0ceff', card: '#2a3760', toast: '#40507f' },
+    sky: { ink: '#eef3fc', grey: '#d8e0f0', low: '#bfcae0', more: '#f3f9ff', wash: '#b0ceff', card: '#2a3760', toast: '#40507f' },
     accent: { main: '#62aec8', bold: '#cfe8f3', bolder: '#cfe8f3', solid: '#2f7890', mark: '#9fd3e6' },
   },
 } as const;

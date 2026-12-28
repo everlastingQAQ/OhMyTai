@@ -307,3 +307,45 @@ func TestManyDaysStopAtChanges(t *testing.T) {
 		t.Fatal("shutdown timeout")
 	}
 }
+
+// A site's time names the app it was looked at in, as that app is called: the
+// window files it under the category that app is in now. The same site in two
+// browsers stays two.
+func TestSitesSayWhichApp(t *testing.T) {
+	r := newRig(t, "", nil)
+	cfg := authorizedScope()
+	cfg.Paused = true
+	cfg.Apps = []settings.App{
+		{Exe: "chrome.exe", Name: "谷歌浏览器", Category: "Study", Policy: "Standard", Source: "user", Record: "Chrome"},
+		{Exe: "msedge.exe", Name: "Edge", Category: "Work", Policy: "Standard", Source: "user"},
+	}
+	noon := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	r.fill(rulesFor(cfg), using("Chrome", "", noon, time.Minute), using("Chrome", "a.example", noon.Add(time.Minute), 2*time.Minute),
+		using("Edge", "a.example", noon.Add(3*time.Minute), 4*time.Minute))
+	writeSettings(t, r.dir, true)
+	if _, err := (&settings.Store{Path: filepath.Join(r.dir, "settings.json")}).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s := r.run(r.deps())
+	r.waitPhase(Paused)
+	got, e := s.ReadDays(t.Context(), "2026-12-01", "2026-12-01", 1)
+	want := []SumTarget{{Kind: "app", Name: "谷歌浏览器"}, {Kind: "site", Name: "a.example", App: "谷歌浏览器"}, {Kind: "site", Name: "a.example", App: "Edge"}}
+	if e != nil || !slices.Equal(got.Targets, want) {
+		t.Fatal(got.Targets, e)
+	}
+	// And so does a single day.
+	one, e := s.ReadDay(t.Context(), "2026-12-01", 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, v := range one.Day.Snapshot.Unified.Timeline {
+		app := one.Day.Targets[one.Day.Keys.Apps[i]]
+		if app.Name != v.App || v.App != "谷歌浏览器" && v.App != "Edge" {
+			t.Fatal(v, app)
+		}
+	}
+	s.Stop()
+	if _, ok := r.waitResult(5 * time.Second); !ok {
+		t.Fatal("shutdown timeout")
+	}
+}

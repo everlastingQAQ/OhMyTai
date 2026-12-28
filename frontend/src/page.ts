@@ -4,10 +4,13 @@
 import { mount, type AppHandle } from './app.ts';
 import { createRecorder } from './capture.ts';
 import type { DaySource } from './data/source.ts';
+import { both, words } from './i18n/words.ts';
 import { h } from './ui/dom.ts';
 import { createToast } from './ui/toast.ts';
 import { drawBar, type Tab } from './ui/topbar.ts';
-import { entry } from './ui/trail.ts';
+import { entry, settled } from './ui/trail.ts';
+
+const t = words({ elsewhere: both((tab: string) => `${tab}要在桌面端里打开`, (tab: string) => `Open ${tab} in the desktop app`) });
 
 export interface PageOptions { source: DaySource | null; clock?: () => number; refreshMs?: number }
 
@@ -21,7 +24,7 @@ export function startPage(root: HTMLElement, opts: PageOptions): { app: AppHandl
   bar.addEventListener('click', (e) => {
     const b = (e.target as Element).closest<HTMLButtonElement>('button'), tab = b?.dataset.page as Tab | undefined;
     if (!b || b.disabled) return;
-    if (tab === 'time') app.home(); else if (tab) toast.say(`${b.textContent}要在桌面端里打开`); else void rec.toggle();
+    if (tab === 'time') settled(() => app.home()); else if (tab) toast.say(t.elsewhere(b.textContent!)); else void rec.toggle();
   }, on);
   addEventListener('popstate', () => { if (entry()?.ohmytai !== 'apps' && entry()?.ohmytai !== 'settings') app.show(); }, on);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') read(); }, on);

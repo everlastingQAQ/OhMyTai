@@ -49,9 +49,10 @@ test('filtered-apps: Go’s order among equals is kept, and a site is told by it
 
 test('filtered-sites and www: a site belongs to nobody, and www. stays apart', () => {
   const sites = ex('filtered-sites-2026-12-05.json'), www = ex('www-2026-12-06.json');
-  assert.deepEqual(rows(sites, '2026-12-05', 'work'), ['a.example:600', 'b.example:600']);
-  assert.deepEqual(rows(www, '2026-12-06'), ['www.learn.example:1200', 'learn.example:600']);
-  assert.deepEqual(rows(www, '2026-12-06', 'study'), ['www.learn.example:1200', 'learn.example:600']);
+  const within = (x: J, date: string, cat: string | null = null) => rowsOf(daySum(buildDay(parseSnapshot(x, date), 0)).uses, picker(cat, null)).map((r) => [r.name, names(r.sites)]);
+  assert.deepEqual(within(sites, '2026-12-05', 'work'), [['𝐀pp', ['b.example:600']], ['Ａpp', ['a.example:600']]]);
+  assert.deepEqual(within(www, '2026-12-06'), [['Blue Orbit', ['www.learn.example:1200', 'learn.example:600']]]);
+  assert.deepEqual(within(www, '2026-12-06', 'study'), [['Blue Orbit', ['www.learn.example:1200', 'learn.example:600']]]);
 });
 
 test('UTC and east pairs: 35/0 and 5/30 minutes', () => {

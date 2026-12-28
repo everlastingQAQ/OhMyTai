@@ -1,3 +1,5 @@
 /internal/ui/dist/*
 !/internal/ui/dist/.keep
 /cmd/ohmytai/*.syso
+/internal/browsersetup/payload/*
+!/internal/browsersetup/payload/.keep

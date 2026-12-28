@@ -43,7 +43,7 @@ test('a day and its sum under the present categories: the same time, counted els
   assert.equal(sum.total, daySum(day).total);
   assert.deepEqual(sum.runs, daySum(day).runs);
   assert.deepEqual(shares(daySum(sortedDay(day, sort)).uses), shares(sum.uses), 'the same either way round');
-  assert.deepEqual(rowsOf(sum.uses).map((r) => [r.name, r.category]), [['Editor', own.id], ['Old', NONE], ['docs.example', 'Study']]);
+  assert.deepEqual(rowsOf(sum.uses).map((r) => [r.name, r.category, r.sites.map((s) => s.name)]), [['Editor', own.id, []], ['Browser', 'Study', ['docs.example']], ['Old', NONE, []]]);
   assert.deepEqual(shares(daySum(day).uses.map((u) => ({ ...u, category: u.category === 'work' ? 'Study' : own.id }))), [[own.id, 2], ['Study', 3]], 'what was given stays as it was');
 });
 

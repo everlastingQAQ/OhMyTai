@@ -1,0 +1,50 @@
+/* The tray panel, 300 wide and as high as this page: today's light above, two
+   buttons below. Colours and controls are those of styles.css. */
+
+body { min-height: 0; overflow: hidden; background: var(--foot); }
+/* The colour of the day's hill (styles.css). */
+#fly { --hue: var(--main); }
+.fly { display: flex; flex-direction: column; box-shadow: inset 0 0 0 1px var(--line); background: var(--grain), linear-gradient(in oklab, var(--top), var(--middle) 34%, var(--foot) 62%); }
+.fly [hidden] { display: none !important; }
+.fly .in { padding: 16px 16px 12px; }
+
+.fly .st { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--on-sky); }
+.fly .st b { display: flex; align-items: center; gap: 7px; }
+.fly[data-state=paused] .dot { background: none; box-shadow: inset 0 0 0 2px var(--warm); }
+.fly:not([data-state=recording], [data-state=paused]) .dot { background: none; box-shadow: inset 0 0 0 2px var(--on-sky); }
+
+.fly .word { padding: 30px 0 24px; text-align: center; font-size: 16px; }
+
+.fly .sum { margin: 6px 0 12px; font: 700 38px/1.15 var(--round); font-variant-numeric: tabular-nums; }
+.fly .sum i { margin: 0 5px 0 3px; font-size: 16px; font-weight: 500; }
+
+.fly .chart { margin-bottom: 8px; color: var(--main); }
+.fly .plot { position: relative; }
+.fly .plot svg { display: block; width: 100%; height: 46px; overflow: visible; }
+.fly .plot .ground { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.fly .plot .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.fly .here { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--main); translate: -50% 50%; }
+.fly .scale { margin-top: 2px; font-size: 11px; }
+
+.fly .apps li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 5px 0; font-size: 14px; }
+.fly .apps .tile { --t: 26px; grid-row: 1 / 3; }
+.fly .apps span:not(.tile) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fly .apps em { font-style: normal; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.fly .apps .dur b { font-weight: 500; font-size: 1em; }
+.fly .apps .t { grid-column: 2 / 4; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--empty); }
+.fly .apps .t > i { display: block; height: 100%; border-radius: 2px; background: var(--main); }
+
+.fly .foot { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.fly .foot .btn { flex: 1; height: 34px; }
+#pause-for { position-area: block-start span-inline-end; margin: 0 0 6px; min-width: 150px; }
+.fly .toast { bottom: 62px; }
+
+/* Short, and not at all where Windows has animations off. */
+.fly.opening { animation: rise .14s ease-out; }
+@keyframes rise { from { opacity: 0; translate: 0 6px; } }
+@media (prefers-reduced-motion: reduce) { .fly.opening { animation: none; } }
+
+@media (forced-colors: active) {
+  .fly .plot .line, .fly .plot .ground { stroke: CanvasText; }
+  .fly .apps .t > i, .fly .here { forced-color-adjust: none; background: CanvasText; }
+}

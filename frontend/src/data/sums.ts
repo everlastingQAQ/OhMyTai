@@ -4,7 +4,7 @@
 // here, by the same rules. Days are read from the newest back and kept by date.
 
 import type { Sorter } from './categories.ts';
-import { parseSnapshot, validAppName, validHostname, type TargetKind } from './contract.ts';
+import { parseSnapshot, validAppName, validHostname, type Interval, type TargetKind } from './contract.ts';
 import { byHour } from './hours.ts';
 import { buildDay, emptySnapshot, type DayModel } from './model.ts';
 import { readRules, type DaySource } from './source.ts';
@@ -13,7 +13,8 @@ import { addDays, isDate } from './time.ts';
 
 /** An app or a site, under the key rankings and filters use. */
 export interface Named { key: string; kind: TargetKind; name: string }
-export interface Use { target: Named; category: string; hour: number; seconds: number }
+/** `app`: of a site, the app it was looked at in. */
+export interface Use { target: Named; app?: string; category: string; hour: number; seconds: number }
 /** A stretch without a longer pause: from and to in seconds on the day's clock, and the counted ones in between. */
 export interface Run { start: number; end: number; seconds: number }
 export interface DaySum { date: string; total: number; runs: Run[]; uses: Use[] }
@@ -24,18 +25,21 @@ export const PAUSE = 300;
 const SHARE = 300;
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
+/** What an interval of a day is picked by. */
+export const useOf = (x: Interval): { category: string; target: Named; app?: string } => ({ category: x.category, target: x.own.merged, ...(x.own.merged.kind === 'site' ? { app: x.own.app.name } : {}) });
+
 /** The day's sum, up to `until` on its clock. */
 export function daySum(day: DayModel, until = 86400): DaySum {
   const out: DaySum = { date: day.date, total: 0, runs: [], uses: [] }, places = new Map<string, Use>();
   let last = 0;
   for (const x of day.snapshot.timeline) {
-    const { key, kind, name } = x.own.merged;
+    const { key, kind, name } = x.own.merged, { app } = useOf(x);
     for (const p of byHour(day, x)) {
-      const start = day.at(p.from).wall, n = Math.min(p.to - p.from, until - start), id = `${key}\n${x.category}\n${p.hour}`;
+      const start = day.at(p.from).wall, n = Math.min(p.to - p.from, until - start), id = `${key}\n${app ?? ''}\n${x.category}\n${p.hour}`;
       if (n <= 0) continue;
       let use = places.get(id);
       if (!use) {
-        use = { target: { key, kind, name }, category: x.category, hour: p.hour, seconds: 0 };
+        use = { target: { key, kind, name }, ...(app === undefined ? {} : { app }), category: x.category, hour: p.hour, seconds: 0 };
         places.set(id, use);
         out.uses.push(use);
       }
@@ -50,7 +54,7 @@ export function daySum(day: DayModel, until = 86400): DaySum {
 }
 
 /** The same day under the categories its apps are in now. */
-export const sorted = (day: DaySum, sort: Sorter): DaySum => ({ ...day, uses: day.uses.map((u) => ({ ...u, category: sort(u.target, u.category) })) });
+export const sorted = (day: DaySum, sort: Sorter): DaySum => ({ ...day, uses: day.uses.map((u) => ({ ...u, category: sort(u.target, u.category, u.app) })) });
 
 /** Days read together: `from` is the earliest one, days without use are left out. */
 export interface Part { from: string; days: DaySum[] }
@@ -60,11 +64,12 @@ const upTo = (v: unknown, max: number): v is number => Number.isSafeInteger(v) &
 
 /** One days.read answer about `from` through `to`. Both lists of a day have to tell the same total. */
 export function parseSums(raw: unknown, from: string, to: string): Part {
-  const r = raw as { from: string; targets: { Kind: TargetKind; Name: string }[]; categories: string[]; days: { date: string; runs: number[]; uses: number[] }[] } | null;
+  const r = raw as { from: string; targets: { Kind: TargetKind; Name: string; App?: string }[]; categories: string[]; days: { date: string; runs: number[]; uses: number[] }[] } | null;
   ok(r && isDate(r.from) && r.from >= from && r.from <= to && [r.targets, r.categories, r.days].every(Array.isArray));
-  const targets = r.targets.map((t): Named => {
-    ok(t && typeof t.Name === 'string' && (t.Kind === 'app' ? validAppName(t.Name) : t.Kind === 'site' && validHostname(t.Name)));
-    return { key: targetKey({ kind: t.Kind, name: t.Name }), kind: t.Kind, name: t.Name };
+  const targets = r.targets.map((t): { target: Named; app?: string } => {
+    ok(t && typeof t.Name === 'string' && (t.Kind === 'app' ? validAppName(t.Name) && t.App === undefined
+      : t.Kind === 'site' && validHostname(t.Name) && typeof t.App === 'string' && validAppName(t.App)));
+    return { target: { key: targetKey({ kind: t.Kind, name: t.Name }), kind: t.Kind, name: t.Name }, ...(t.App === undefined ? {} : { app: t.App }) };
   });
   ok(r.categories.every((c) => typeof c === 'string' && CATEGORY.test(c)));
   let later = addDays(to, 1);
@@ -83,7 +88,7 @@ export function parseSums(raw: unknown, from: string, to: string): Part {
       const [t, c, hour, seconds] = uses.slice(i, i + 4) as [number, number, number, number];
       const target = targets[t], category = r.categories[c];
       ok(target && category && upTo(hour, 23) && upTo(seconds, 2 * 86400) && seconds);
-      out.uses.push({ target, category, hour, seconds });
+      out.uses.push({ ...target, category, hour, seconds });
       total += seconds;
     }
     ok(total === out.total && total);

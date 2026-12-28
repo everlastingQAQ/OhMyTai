@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"ohmytai/backend/activity/correction"
 	"ohmytai/backend/activity/internal/daily"
 )
 
@@ -50,7 +51,7 @@ func (s *Store) Day(ctx context.Context, date time.Time, view View) (Report, err
 	if !daily.View(view).Valid() {
 		return Report{}, ErrView
 	}
-	day, err := daily.Load(ctx, s.db, date, daily.DefaultIdle)
+	day, _, err := s.load(ctx, s.db, date)
 	if err != nil {
 		return Report{}, publicError(err)
 	}
@@ -71,12 +72,15 @@ type DaySnapshot struct {
 	Unified     Report
 	AppsRanking []Usage
 	Details     []Detail
+	// Corrected are the stretches of the day that a correction is in force on,
+	// whether or not any time in them counted. It travels beside the day.
+	Corrected []correction.Part `json:"-"`
 }
 
 // ReadDay resolves a local date once for all three views. Use DayDetails
 // when the caller should receive anonymous reasons only.
 func (s *Store) ReadDay(ctx context.Context, date time.Time) (DaySnapshot, error) {
-	return readDay(ctx, s.db, date)
+	return s.readDay(ctx, s.db, date)
 }
 
 // ReadDayVersioned binds the snapshot to its in-process data version without
@@ -86,11 +90,35 @@ func (s *Store) ReadDay(ctx context.Context, date time.Time) (DaySnapshot, error
 // must check its own deadline again when using an asynchronously delivered result.
 func (s *Store) ReadDayVersioned(ctx context.Context, date time.Time) (DaySnapshot, uint64, error) {
 	r := &versionedReader{g: s.gate}
-	d, err := readDay(ctx, r, date)
+	d, err := s.readDay(ctx, r, date)
 	if err != nil {
 		return DaySnapshot{}, 0, err
 	}
 	return d, r.version, nil
+}
+
+// load is one day as it is shown: what was recorded, then the corrections.
+func (s *Store) load(ctx context.Context, r daily.Reader, date time.Time) (daily.Snapshot, correction.Overlay, error) {
+	day, err := daily.Load(ctx, r, date, daily.DefaultIdle)
+	if err != nil {
+		return daily.Snapshot{}, correction.Overlay{}, err
+	}
+	overlay := s.over(r)
+	day.Correct(overlay)
+	return day, overlay, nil
+}
+
+// over are the corrections that go with what r read: those a versioned read
+// took together with its version, else those in force now.
+func (s *Store) over(r daily.Reader) correction.Overlay {
+	if v, ok := r.(*versionedReader); ok {
+		return v.overlay
+	}
+	if s.gate == nil { // storage of its own has nothing laid over it
+		return correction.Overlay{}
+	}
+	_, o := s.gate.shown()
+	return o
 }
 
 // Earliest returns the UTC start time of the earliest foreground observation
@@ -119,8 +147,8 @@ func (s *Store) Earliest(ctx context.Context) (time.Time, bool, error) {
 	return time.Unix(sec, 0).UTC(), true, nil
 }
 
-func readDay(ctx context.Context, r daily.Reader, date time.Time) (DaySnapshot, error) {
-	day, err := daily.Load(ctx, r, date, daily.DefaultIdle)
+func (s *Store) readDay(ctx context.Context, r daily.Reader, date time.Time) (DaySnapshot, error) {
+	day, overlay, err := s.load(ctx, r, date)
 	if err != nil {
 		return DaySnapshot{}, publicError(err)
 	}
@@ -140,6 +168,7 @@ func readDay(ctx context.Context, r daily.Reader, date time.Time) (DaySnapshot, 
 	if err := ctx.Err(); err != nil {
 		return DaySnapshot{}, err
 	}
+	snapshot.Corrected = day.Corrected(overlay)
 	return snapshot, nil
 }
 

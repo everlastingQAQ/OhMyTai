@@ -54,6 +54,10 @@ var (
 	pShutdownBlockReasonCrt   = user32.NewProc("ShutdownBlockReasonCreate")
 	pShutdownBlockReasonDstry = user32.NewProc("ShutdownBlockReasonDestroy")
 	pGetDpiForWindow          = user32.NewProc("GetDpiForWindow")
+	pGetLastInputInfo         = user32.NewProc("GetLastInputInfo")
+	pGetTickCount             = kernel32.NewProc("GetTickCount")
+	pShellNotifyIconGetRect   = shell32.NewProc("Shell_NotifyIconGetRect")
+	pSHAppBarMessage          = shell32.NewProc("SHAppBarMessage")
 	pShellNotifyIconW         = shell32.NewProc("Shell_NotifyIconW")
 	pGetModuleHandleW         = kernel32.NewProc("GetModuleHandleW")
 	pCreateFontW              = gdi32.NewProc("CreateFontW")
@@ -73,8 +77,9 @@ const (
 	wmDpiChanged       = 0x02E0
 	wmSessionChange    = 0x02B1
 	wmContextMenu      = 0x007B
-	wmLButtonUp        = 0x0202
-	wmLButtonDblClk    = 0x0203
+	wmMouseMove        = 0x0200
+	abmGetTaskbarPos   = 0x5
+	mfPopup            = 0x10
 	wmSetFont          = 0x0030
 	wmApp              = 0x8000
 	wmNull             = 0x0000
@@ -93,8 +98,7 @@ const (
 	nifInfo            = 0x10
 	nifShowTip         = 0x80
 	niifWarning        = 0x2
-	ninSelect          = 0x0400
-	ninKeySelect       = 0x0401
+	niifQuiet          = 0x1 | 0x10 | 0x80 // info, no sound, not during quiet time
 	pbtResumeAutomatic = 0x12
 	mfString           = 0x0
 	mfGrayed           = 0x1
@@ -196,6 +200,11 @@ type Tray struct {
 	firstTry   time.Time
 	taskbar    uint32
 	balloon    [2]string
+	quiet      bool // that balloon makes no sound
+	unsaid     bool // the balloon still waits for the icon
+	clicks     clicks
+	hovered    time.Time
+	away       bool // the session is locked or shown nowhere
 	ready      chan struct{}
 	done       chan struct{}
 	proc       uintptr
@@ -205,6 +214,7 @@ type Tray struct {
 	stateMu    sync.Mutex
 	stateRev   atomic.Uint64
 	statusText string
+	title      string // of the status window
 	items      []Item
 	dpi        uintptr
 }
@@ -348,6 +358,9 @@ func (t *Tray) wake() {
 		t.restartIcon()
 	}
 	t.checkZone()
+	if t.cb.Wake != nil {
+		go t.cb.Wake()
+	}
 }
 
 func (t *Tray) nid() notifyIconData {
@@ -391,6 +404,7 @@ func (t *Tray) addIcon() {
 		t.retryN = 0
 		pKillTimer.Call(t.hwnd, timerAdd)
 		t.state("ok")
+		t.showBalloon() // one asked for before the taskbar was ready
 		return
 	}
 	t.added.Store(false)
@@ -445,11 +459,18 @@ func (t *Tray) showBalloon() {
 		return
 	}
 	t.mu.Lock()
-	b := t.balloon
+	b, quiet, unsaid := t.balloon, t.quiet, t.unsaid
+	t.unsaid = false
 	t.mu.Unlock()
+	if !unsaid {
+		return
+	}
 	n := t.nid()
 	n.Flags = nifInfo
 	n.InfoFlags = niifWarning
+	if quiet {
+		n.InfoFlags = niifQuiet
+	}
 	copy(n.InfoTitle[:63], windows.StringToUTF16(b[0]))
 	copy(n.Info[:255], windows.StringToUTF16(b[1]))
 	pShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
@@ -458,11 +479,22 @@ func (t *Tray) showBalloon() {
 func (t *Tray) wndProc(hwnd, m, wp, lp uintptr) uintptr {
 	switch uint32(m) {
 	case msgTray:
-		switch uint32(lp & 0xFFFF) {
+		switch event := uint32(lp & 0xFFFF); event {
 		case wmContextMenu:
 			t.menu()
-		case ninSelect, ninKeySelect, wmLButtonUp, wmLButtonDblClk:
-			t.do(CmdOpen, t.snapshot())
+		case wmMouseMove:
+			if now := time.Now(); t.cb.Hover != nil && now.Sub(t.hovered) >= 5*time.Second {
+				t.hovered = now
+				go t.cb.Hover()
+			}
+		default:
+			switch what, click := t.clicks.on(event, time.Now()); {
+			case what == useMain || what == usePanel && t.cb.Panel == nil:
+				t.do(CmdOpen, t.snapshot())
+			case what == usePanel && t.snapshot().Phase != "stopping":
+				click.Icon, click.Bar = t.iconRect(wp), taskbarRect()
+				go t.cb.Panel(click)
+			}
 		}
 		return 0
 	case msgUpdate:
@@ -494,12 +526,24 @@ func (t *Tray) wndProc(hwnd, m, wp, lp uintptr) uintptr {
 			t.modify()
 			t.watchSession()
 			t.checkZone()
+			if t.cb.Minute != nil {
+				go t.cb.Minute(!t.away && idle() < 5*time.Minute)
+			}
 		}
 		return 0
 	case wmTimeChange, wmSettingChange:
 		t.checkZone()
+		if uint32(m) == wmTimeChange && t.cb.Wake != nil {
+			go t.cb.Wake()
+		}
 	case wmSessionChange:
-		if wp == windows.WTS_SESSION_UNLOCK {
+		switch wp {
+		case windows.WTS_SESSION_LOCK, windows.WTS_CONSOLE_DISCONNECT, windows.WTS_REMOTE_DISCONNECT:
+			t.away = true
+		case windows.WTS_CONSOLE_CONNECT, windows.WTS_REMOTE_CONNECT:
+			t.away = false
+		case windows.WTS_SESSION_UNLOCK:
+			t.away = false
 			t.wake()
 		}
 		return 0
@@ -519,7 +563,7 @@ func (t *Tray) wndProc(hwnd, m, wp, lp uintptr) uintptr {
 		if wp != 0 && !t.ending {
 			deadline := time.Now().Add(4 * time.Second)
 			t.ending = true
-			pShutdownBlockReasonCrt.Call(t.hwnd, uintptr(unsafe.Pointer(u16("正在保存使用记录"))))
+			pShutdownBlockReasonCrt.Call(t.hwnd, uintptr(unsafe.Pointer(u16(blockReason.In(t.snapshot().Language)))))
 			t.cb.shutdown(deadline)
 			pShutdownBlockReasonDstry.Call(t.hwnd)
 		}
@@ -571,19 +615,9 @@ func (t *Tray) menu() {
 		return
 	}
 	defer pDestroyMenu.Call(h)
-	for _, it := range MenuItems(v) {
-		if it.ID == 0 {
-			pAppendMenuW.Call(h, mfSeparator, 0, 0)
-			continue
-		}
-		flags := uintptr(mfString)
-		if !it.Enabled {
-			flags |= mfGrayed
-		}
-		if ok, _, _ := pAppendMenuW.Call(h, flags, uintptr(it.ID), uintptr(unsafe.Pointer(u16(it.Text)))); ok == 0 {
-			t.emergency()
-			return
-		}
+	if !appendItems(h, MenuItems(v)) {
+		t.emergency()
+		return
 	}
 	var p point
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
@@ -593,6 +627,32 @@ func (t *Tray) menu() {
 	if cmd != 0 {
 		t.do(int(cmd), v)
 	}
+}
+
+// appendItems fills a menu. A submenu goes with the menu it hangs on.
+func appendItems(menu uintptr, items []Item) bool {
+	for _, it := range items {
+		if it.ID == 0 && it.Sub == nil {
+			pAppendMenuW.Call(menu, mfSeparator, 0, 0)
+			continue
+		}
+		flags, id := uintptr(mfString), uintptr(it.ID)
+		if !it.Enabled {
+			flags |= mfGrayed
+		}
+		if it.Sub != nil {
+			sub, _, _ := pCreatePopupMenu.Call()
+			if sub == 0 || !appendItems(sub, it.Sub) {
+				pDestroyMenu.Call(sub)
+				return false
+			}
+			flags, id = flags|mfPopup, sub
+		}
+		if ok, _, _ := pAppendMenuW.Call(menu, flags, id, uintptr(unsafe.Pointer(u16(it.Text)))); ok == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // do runs a command; callbacks run on goroutines so the thread stays free.
@@ -605,11 +665,11 @@ func (t *Tray) do(id int, v View) {
 		t.dismissStatus()
 		return
 	case CmdKill:
-		if !v.UIStuck || v.UIKillID == 0 || winutil.MessageBox("OhMyTai", "结束未响应的 OhMyTai 窗口？已保存的记录不受影响。", winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) != winutil.IDYes {
+		if !v.UIStuck || v.UIKillID == 0 || winutil.MessageBox("OhMyTai", askKill.In(v.Language), winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) != winutil.IDYes {
 			return
 		}
 	case CmdExit:
-		if winutil.MessageBox("OhMyTai", "退出 OhMyTai？退出后不再记录，直到下次启动。", winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) != winutil.IDYes {
+		if winutil.MessageBox("OhMyTai", askQuit.In(v.Language), winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) != winutil.IDYes {
 			return
 		}
 	}
@@ -637,19 +697,19 @@ func (t *Tray) emergency() {
 		defer t.fallback.Store(false)
 		v := t.snapshot()
 		ask := func(text string) bool {
-			return winutil.MessageBox("OhMyTai 状态", text, winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) == winutil.IDYes
+			return winutil.MessageBox(statusTitle.In(v.Language), text, winutil.MBYesNo|winutil.MBIconWarning|winutil.MBTopmost|windows.MB_DEFBUTTON2) == winutil.IDYes
 		}
 		if v.Phase == "stopping" {
-			winutil.MessageBox("OhMyTai 状态", StatusText(v), winutil.MBOK|winutil.MBTopmost)
+			winutil.MessageBox(statusTitle.In(v.Language), StatusText(v), winutil.MBOK|winutil.MBTopmost)
 			return
 		}
-		text := StatusText(v) + "\r\n\r\n本机控制窗口暂时不可用。需要退出 OhMyTai 吗？选择“是”后还需确认。"
+		text := StatusText(v) + "\r\n\r\n" + askFallback.In(v.Language)
 		if v.Phase == "recording" {
-			text += "选择“否”可继续选择暂停记录。"
+			text += askOrPause.In(v.Language)
 		}
 		if ask(text) {
 			t.do(CmdExit, v)
-		} else if v.Phase == "recording" && ask("暂停记录吗？之后可以从托盘或主窗口继续。") {
+		} else if v.Phase == "recording" && ask(askPause.In(v.Language)) {
 			t.cb.control(CmdPause, v)
 		}
 	}()
@@ -674,7 +734,8 @@ func (t *Tray) openStatus() {
 	}
 	inst, _, _ := pGetModuleHandleW.Call(0)
 	dpi := windowDPI(t.hwnd)
-	t.status, _, _ = pCreateWindowExW.Call(wsExTopmost|wsExDlgModalFrame, uintptr(unsafe.Pointer(u16("OhMyTai.Status"))), uintptr(unsafe.Pointer(u16("OhMyTai 状态"))),
+	t.title = statusTitle.In(t.snapshot().Language)
+	t.status, _, _ = pCreateWindowExW.Call(wsExTopmost|wsExDlgModalFrame, uintptr(unsafe.Pointer(u16("OhMyTai.Status"))), uintptr(unsafe.Pointer(u16(t.title))),
 		wsOverlapped|wsCaption|wsSysMenu|wsMinimizeBox, 80*dpi/96, 64*dpi/96, 480*dpi/96, 355*dpi/96, 0, 0, inst, 0)
 	if t.status == 0 {
 		t.emergency()
@@ -723,7 +784,8 @@ func (t *Tray) statusFailure() {
 
 func (t *Tray) layoutButtons(v View) {
 	items := StatusButtons(v, t.added.Load())
-	if slices.Equal(t.items, items) && t.shown.CaptureRev == v.CaptureRev && t.shown.UIKillID == v.UIKillID && (!retryable(v) || t.shown.StatusRev == v.StatusRev) {
+	same := func(a, b Item) bool { return a.ID == b.ID && a.Text == b.Text && a.Enabled == b.Enabled }
+	if slices.EqualFunc(t.items, items, same) && t.shown.CaptureRev == v.CaptureRev && t.shown.UIKillID == v.UIKillID && (!retryable(v) || t.shown.StatusRev == v.StatusRev) {
 		return
 	}
 	for b := range t.buttons {
@@ -733,18 +795,16 @@ func (t *Tray) layoutButtons(v View) {
 	t.shown, t.items = v, items
 	inst, _, _ := pGetModuleHandleW.Call(0)
 	s := func(v int) uintptr { return uintptr(v) * t.dpi / 96 }
-	x, y := 16, 226
-	for _, it := range items {
-		w := 24 + 15*len([]rune(it.Text))
-		if x+w > 450 {
-			x, y = 16, y+38
-		}
+	places := PlaceButtons(items)
+	pSetWindowPos.Call(t.status, 0, 0, 0, s(480), s(StatusHeight(places)), swpNoMove|swpNoZOrder|swpNoActivate)
+	for i, it := range items {
+		at := places[i]
 		style := uintptr(wsChild | wsVisible | wsTabStop | bsPushButton)
 		if !it.Enabled {
 			style |= wsDisabled
 		}
 		b, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(it.Text))),
-			style, s(x), s(y), s(w), s(30), t.status, uintptr(it.ID), inst, 0)
+			style, s(at.X), s(at.Y), s(at.W), s(30), t.status, uintptr(it.ID), inst, 0)
 		if b == 0 {
 			t.statusFailure()
 			return
@@ -755,7 +815,6 @@ func (t *Tray) layoutButtons(v View) {
 		} else {
 			t.buttons[b] = 0
 		}
-		x += w + 8
 	}
 }
 
@@ -764,6 +823,10 @@ func (t *Tray) refreshStatus() {
 		return
 	}
 	v := t.snapshot()
+	if title := statusTitle.In(v.Language); title != t.title {
+		t.title = title
+		pSetWindowTextW.Call(t.status, uintptr(unsafe.Pointer(u16(title))))
+	}
 	text := StatusText(v)
 	if t.statusText != text {
 		if ok, _, _ := pSetWindowTextW.Call(t.label, uintptr(unsafe.Pointer(u16(text)))); ok == 0 {
@@ -808,10 +871,22 @@ func (t *Tray) ShowStatus() {
 	}
 }
 
-// Balloon shows a notification (best effort).
+// Balloon shows a notification (best effort). Without an icon yet, the latest
+// one waits until the icon is added.
 func (t *Tray) Balloon(title, text string) {
 	t.mu.Lock()
-	t.balloon = [2]string{title, text}
+	t.balloon, t.quiet, t.unsaid = [2]string{title, text}, false, true
+	t.mu.Unlock()
+	t.post(msgBalloon)
+}
+
+// Remind shows a notification without sound, which Windows keeps to itself
+// during quiet time. One that warns and still waits goes first.
+func (t *Tray) Remind(title, text string) {
+	t.mu.Lock()
+	if !t.unsaid {
+		t.balloon, t.quiet, t.unsaid = [2]string{title, text}, true, true
+	}
 	t.mu.Unlock()
 	t.post(msgBalloon)
 }

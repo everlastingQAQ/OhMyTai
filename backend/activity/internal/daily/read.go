@@ -17,6 +17,7 @@ type Reader interface {
 type Snapshot struct {
 	date  time.Time
 	parts []portion
+	taken []removed // by corrections, so that it can still be said whose it was
 }
 
 // A gap is a result only. Non-counted portions retain no identity.

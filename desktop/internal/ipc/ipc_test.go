@@ -399,7 +399,7 @@ func TestEventOrderAndCoalescing(t *testing.T) {
 		}
 	}
 	queue(1)
-	sc.PushFocus()
+	sc.PushFocus(1)
 	sc.PushDay(5, 1, 3, []string{"2026-12-01"})
 	sc.PushDay(7, 1, 3, []string{"2026-12-02", "2026-12-01"})
 	sc.PushStatus(map[string]int{"statusRev": 9})
@@ -410,7 +410,7 @@ func TestEventOrderAndCoalescing(t *testing.T) {
 	sc.PushDay(8, 1, 3, []string{"2026-12-03"})
 	sc.PushDay(9, 1, 4, []string{"2026-12-03"})
 	sc.PushExiting()
-	sc.PushFocus()
+	sc.PushFocus(1)
 	check(2, "app.exiting", "resync", "ui.focus")
 	c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 	if b, err := readFrame(c, 1<<20); err == nil {

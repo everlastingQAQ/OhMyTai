@@ -12,13 +12,24 @@ import (
 
 // Layout is every path the background uses.
 type Layout struct {
-	Dir, DB, Lock, Settings, Categories, Look, State, Logs, Icons, WebView2 string
+	Dir, DB, Lock, Settings, Categories, Names, Look, State, Logs, Icons, WebView2, Backups, Unreadable string
+	// Corrections is what the user corrected by hand, beside the names.
+	Corrections string
+	// Suggestions are the apps not to be offered a category again.
+	Suggestions string
+	// Sites is the website settings; Browser holds what a browser loads for
+	// them.
+	Sites, Browser string
+	// SiteIcons holds the sites' own icons.
+	SiteIcons string
+	// Language is the user's choice of language.
+	Language string
 }
 
 // In returns the layout under dir.
 func In(dir string) Layout {
 	return Layout{Dir: dir, DB: filepath.Join(dir, "ohmytai.db"), Lock: filepath.Join(dir, "instance.lock"),
-		Settings: filepath.Join(dir, "settings.json"), Categories: filepath.Join(dir, "categories.json"), Look: filepath.Join(dir, "look.json"), State: filepath.Join(dir, "state"), Logs: filepath.Join(dir, "logs"), Icons: filepath.Join(dir, "icons"), WebView2: filepath.Join(dir, "WebView2")}
+		Settings: filepath.Join(dir, "settings.json"), Categories: filepath.Join(dir, "categories.json"), Names: filepath.Join(dir, "names.json"), Corrections: filepath.Join(dir, "corrections.json"), Suggestions: filepath.Join(dir, "suggestions.json"), Look: filepath.Join(dir, "look.json"), State: filepath.Join(dir, "state"), Logs: filepath.Join(dir, "logs"), Icons: filepath.Join(dir, "icons"), WebView2: filepath.Join(dir, "WebView2"), Backups: filepath.Join(dir, "backups"), Unreadable: filepath.Join(dir, "unreadable"), Sites: filepath.Join(dir, "sites.json"), Browser: filepath.Join(dir, "browser"), SiteIcons: filepath.Join(dir, "siteicons"), Language: filepath.Join(dir, "language.json")}
 }
 
 // ErrUnsafe intentionally carries no path or account details.
@@ -50,6 +61,19 @@ func HoldIcons(l Layout, user string) (func(), error) {
 // HoldExistingIcons pins l.Dir and an already-existing l.Icons without creating
 // l.Icons when absent.
 func HoldExistingIcons(l Layout, user string) (func(), bool, error) {
+	return holdExisting(l, user, l.Icons)
+}
+
+// HoldSiteIcons and HoldExistingSiteIcons are the same for l.SiteIcons.
+func HoldSiteIcons(l Layout, user string) (func(), error) {
+	return hold(l, user, []string{l.Dir, l.SiteIcons})
+}
+
+func HoldExistingSiteIcons(l Layout, user string) (func(), bool, error) {
+	return holdExisting(l, user, l.SiteIcons)
+}
+
+func holdExisting(l Layout, user, dir string) (func(), bool, error) {
 	if !filepath.IsAbs(l.Dir) || filepath.Clean(l.Dir) != l.Dir || l != In(l.Dir) {
 		return nil, false, ErrUnsafe
 	}
@@ -57,7 +81,7 @@ func HoldExistingIcons(l Layout, user string) (func(), bool, error) {
 	if err != nil {
 		return nil, false, ErrUnsafe
 	}
-	iconsDone, exists, err := pinExistingDir(l.Icons, user)
+	iconsDone, exists, err := pinExistingDir(dir, user)
 	if err != nil || !exists {
 		rootDone()
 		if err != nil {
@@ -165,8 +189,9 @@ func VerifyData(l Layout, user, logName string) error {
 		return ErrUnsafe
 	}
 	logPath := filepath.Join(l.Logs, logName)
-	for _, name := range []string{l.DB, l.DB + "-journal", l.DB + "-wal", l.DB + "-shm", l.Settings, l.Categories,
-		filepath.Join(l.State, "last-exit.json"), filepath.Join(l.State, "running.json"), logPath, logPath + ".1"} {
+	for _, name := range []string{l.DB, l.DB + "-journal", l.DB + "-wal", l.DB + "-shm", l.Settings, l.Categories, l.Names, l.Corrections, l.Suggestions, l.Sites, l.Language,
+		filepath.Join(l.State, "last-exit.json"), filepath.Join(l.State, "running.json"),
+		filepath.Join(l.State, "pause.json"), filepath.Join(l.State, "pause-said.json"), logPath, logPath + ".1"} {
 		if err := verifyExisting(name, user); err != nil {
 			return ErrUnsafe
 		}

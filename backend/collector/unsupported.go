@@ -8,6 +8,6 @@ import (
 	"ohmytai/backend/collector/observe"
 )
 
-func platform(*activity.Store, map[string]*Program, bool, native.Lookup) (observe.Source, error) {
+func platform(*activity.Store, map[string]*Program, bool, native.Lookup, Website) (observe.Source, error) {
 	return nil, ErrPlatform
 }

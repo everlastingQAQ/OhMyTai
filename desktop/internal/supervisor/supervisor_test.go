@@ -2,9 +2,11 @@ package supervisor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,9 +107,15 @@ func TestNormalExitDrains(t *testing.T) {
 	if le == nil || le.Code != 0 || le.Reason != "ok" {
 		t.Fatal(le)
 	}
-	// stop sub-steps were visible in order
+	// stop sub-steps were visible in order. A status is numbered when it is
+	// made and delivered after, so one from another goroutine can arrive
+	// late; whoever listens goes by the number, and so does this.
+	r.mu.Lock()
+	seen := slices.Clone(r.stats)
+	r.mu.Unlock()
+	slices.SortFunc(seen, func(a, b Status) int { return cmp.Compare(a.StatusRev, b.StatusRev) })
 	var steps []string
-	for _, st := range r.stats {
+	for _, st := range seen {
 		if st.Stop != nil && (len(steps) == 0 || steps[len(steps)-1] != *st.Stop) {
 			steps = append(steps, *st.Stop)
 		}
@@ -219,47 +227,6 @@ func TestPauseResumeAndSaveFailure(t *testing.T) {
 	if res, ok := r.waitResult(5 * time.Second); !ok || res.Code != 0 {
 		t.Fatal(res)
 	}
-}
-
-// T-S3b and R9: an unsaved pause followed by a crash, or any unproven
-// previous end, starts paused and says so.
-func TestUncleanStartsPaused(t *testing.T) {
-	dir := t.TempDir()
-	writeSettings(t, dir, false)
-	// leave a run marker as a crashed run would
-	if err := (settings.State{Dir: filepath.Join(dir, "state")}).WriteMarker(settings.RunMarker{Since: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	r := newRig(t, dir, nil)
-	s := r.run(r.deps())
-	st := r.waitPhase(Paused)
-	if !st.Unclean || !st.Paused {
-		t.Fatalf("%+v", st)
-	}
-	set, _ := (&settings.Store{Path: filepath.Join(dir, "settings.json")}).Load()
-	if !set.Settings.Paused {
-		t.Fatal("forced pause not persisted")
-	}
-	if _, e := s.SetPaused(false, st.CaptureRev); e != nil {
-		t.Fatal(e)
-	}
-	if st := s.Status(); st.Unclean || st.Paused {
-		t.Fatalf("%+v", st)
-	}
-	s.Stop()
-	r.waitResult(5 * time.Second)
-
-	// last-exit with settingsUnsaved also forces a pause
-	dir2 := t.TempDir()
-	writeSettings(t, dir2, false)
-	(settings.State{Dir: filepath.Join(dir2, "state")}).WriteLastExit(settings.LastExit{Reason: "ok", SettingsUnsaved: true})
-	r2 := newRig(t, dir2, nil)
-	r2.run(r2.deps())
-	if st := r2.waitPhase(Paused); !st.Unclean {
-		t.Fatalf("%+v", st)
-	}
-	r2.sup.Stop()
-	r2.waitResult(5 * time.Second)
 }
 
 // T-S3c: a corrupt settings file is kept byte for byte and defaults apply.

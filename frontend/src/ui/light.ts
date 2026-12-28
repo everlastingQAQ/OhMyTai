@@ -1,20 +1,21 @@
 // The light outside, in which every page lies from top to foot. It follows the
 // clock and the season: one family of colours at a time, dark from sunset to
-// sunrise, and stars once the last glow is gone; or it stays as it was told.
+// sunrise, and stars once the last glow is gone; or it stays as it was told:
+// at noon, shortly before sunset, or at midnight.
 // styles.css turns what is set here into sky, sun and moon.
 
 import { css, reducedMotion } from './dom.ts';
 import { colours, HOME, type Theme, type Tint } from './tint.ts';
 
-/** How the user wants the window: light and dark by the sun, as Windows has it, or always the one; and the colours of both. */
-export type Mode = 'sky' | 'system' | 'day' | 'night';
+/** How the user wants the window: light and dark by the sun, as Windows has it, or always the one; and the colours of both. 'dusk' is light and wears the day's. */
+export type Mode = 'sky' | 'system' | 'day' | 'dusk' | 'night';
 export interface Style { mode: Mode; day: Tint; night: Tint }
 export const PLAIN: Style = { mode: 'sky', day: HOME, night: HOME };
 
 /** As it stands in the address, where the window process puts it: "sky.222-100.222-100". */
 export const styleText = (s: Style): string => [s.mode, ...[s.day, s.night].map((t) => `${t.hue}-${t.rich}`)].join('.');
 export function readStyle(text: string | null): Style {
-  const m = /^(sky|system|day|night)\.(\d{1,3})-(\d{1,3})\.(\d{1,3})-(\d{1,3})$/.exec(text ?? ''), n = m ? m.slice(2).map(Number) as [number, number, number, number] : null;
+  const m = /^(sky|system|day|dusk|night)\.(\d{1,3})-(\d{1,3})\.(\d{1,3})-(\d{1,3})$/.exec(text ?? ''), n = m ? m.slice(2).map(Number) as [number, number, number, number] : null;
   if (!n || n[0] > 359 || n[2] > 359 || n[1] > 150 || n[3] > 150) return PLAIN;
   return { mode: m![1] as Mode, day: { hue: n[0], rich: n[1] }, night: { hue: n[2], rich: n[3] } };
 }
@@ -44,6 +45,8 @@ const BY_DAY: readonly Stop[] = [
   [0, '#b9bfe5', '#d9d2e6', '#ecdfe8'], [0.07, '#b6c9ec', '#dadcee', '#f0e7ee'], [0.18, '#abd6f1', '#d5ebf7', '#f1f8fb'], [0.45, '#a4d5f3', '#cde8f8', '#ebf6fd'],
   [0.72, '#a8d5f0', '#d2e8f4', '#eef6fa'], [0.86, '#b3cbea', '#d9ddeb', '#f1ecee'], [0.94, '#bdbfe5', '#dfd1e2', '#f4e4e3'], [1, '#b3addb', '#d7c1d6', '#efd9d8'],
 ];
+/** How much of the day has passed in the light that 'dusk' keeps. Not much earlier: test/tint.test.ts would count the sun as high and ask for noon's grey, which is not what is drawn there. */
+const DUSK = 0.97;
 /** By the hours since sunset, and backwards towards sunrise. */
 const BY_NIGHT: readonly Stop[] = [
   [0, '#36437b', '#414577', '#454872'], [0.6, '#2b386b', '#384173', '#3b426f'], [1.5, '#212d5b', '#2c3868', '#2f3a65'], [3, '#172149', '#202d58', '#202c53'], [5, '#131c3e', '#1b274e', '#1b2648'],
@@ -79,7 +82,7 @@ export function lightAt(hour: number, t: number, style: Style = PLAIN, system = 
   const [rise, set] = sunTimes(t), dark = style.mode === 'sky' ? hour < rise || hour >= set : style.mode === 'system' ? system : style.mode === 'night';
   // Told to stay, a day stays at noon and a night at midnight.
   if (style.mode !== 'sky') hour = dark ? 0 : 12;
-  const since = (hour - set + 24) % 24, until = (rise - hour + 24) % 24, day = (hour - rise) / (set - rise), theme: Theme = dark ? 'night' : 'day', { sky, paint } = colours(theme, style[theme]);
+  const since = (hour - set + 24) % 24, until = (rise - hour + 24) % 24, day = style.mode === 'dusk' ? DUSK : (hour - rise) / (set - rise), theme: Theme = dark ? 'night' : 'day', { sky, paint } = colours(theme, style[theme]);
   const [top, middle, foot] = (dark ? between(BY_NIGHT, Math.min(since, until)) : between(BY_DAY, day)).map(sky) as [string, string, string];
   return {
     dark, top, middle, foot, rise, set, paint,
@@ -145,5 +148,5 @@ export function follow(style: Style, clock: () => number = Date.now, zone?: stri
   };
 }
 
-/** The window before its page is there: its colour by day and by night. */
-export const panes = (s: Style): Record<Theme, string> => ({ day: lightAt(12, 0, { ...s, mode: 'day' }).middle, night: lightAt(0, 0, { ...s, mode: 'night' }).middle });
+/** The window before its page is there: its colour when light, which is that of dusk for one who keeps it, and when dark. */
+export const panes = (s: Style): Record<Theme, string> => ({ day: lightAt(12, 0, { ...s, mode: s.mode === 'dusk' ? 'dusk' : 'day' }).middle, night: lightAt(0, 0, { ...s, mode: 'night' }).middle });

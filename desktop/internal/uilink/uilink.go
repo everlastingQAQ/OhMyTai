@@ -27,7 +27,15 @@ const (
 var PageMethods = map[string]bool{
 	"status.get": true, "zone.get": true, "settings.get": true, "settings.update": true, "apps.describe": true,
 	"consent.grant": true, "day.read": true, "days.read": true, "capture.setPaused": true, "notice.dismiss": true, "phase.retry": true, "ui.ready": true,
+	"data.status": true, "data.restore": true, "data.discard": true,
+	"names.read": true, "names.update": true, "suggestions.read": true, "corrections.read": true, "corrections.update": true,
+	"websites.get": true, "websites.update": true, "websites.icons": true,
+	"language.set": true,
 }
+
+// pickedMethods take the path of one of the user's files. The page cannot call
+// them: the path has to come from a dialog of the window process.
+var pickedMethods = map[string]bool{"data.backup": true, "data.export": true, "data.inspect": true}
 
 // Ref identifies one successful handshake in this window. The epoch can
 // repeat on a pipe reconnect. A generation is never reused, even then.
@@ -202,6 +210,30 @@ func (l *Link) CallFor(ctx context.Context, method string, params json.RawMessag
 	return l.call(ctx, method, params, ref)
 }
 
+// Picked asks the user for a file through pick, a dialog of the window
+// process, and starts the data job on it. Nothing picked, by pick returning "",
+// is neither a result nor an error. The connection is checked before the dialog
+// opens, and the job is not sent over one that replaced it meanwhile.
+func (l *Link) Picked(ctx context.Context, method string, params map[string]string, ref Ref, pick func() string) (json.RawMessage, *ipc.Error) {
+	if !pickedMethods[method] {
+		return nil, ipc.E(ipc.CodeBadRequest, false)
+	}
+	if _, e := l.CallFor(ctx, "data.status", nil, ref); e != nil {
+		return nil, e
+	}
+	path := pick()
+	if path == "" {
+		return nil, nil
+	}
+	q := map[string]string{"path": path}
+	for k, v := range params {
+		if k != "path" {
+			q[k] = v
+		}
+	}
+	return l.call(ctx, method, q, ref)
+}
+
 func (l *Link) call(ctx context.Context, method string, params any, ref Ref) (json.RawMessage, *ipc.Error) {
 	l.mu.Lock()
 	c := l.c
@@ -224,6 +256,14 @@ func (l *Link) Status(webview2 string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, _ = l.call(ctx, "ui.status", map[string]string{"webview2": webview2}, l.Info().Ref)
+}
+
+// Leaving says that this window process ends by its own choice, and the last
+// of the background's requests it has seen: what came later is for the next.
+func (l *Link) Leaving(ask uint64) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = l.call(ctx, "ui.leaving", map[string]uint64{"ask": ask}, l.Info().Ref)
 }
 
 // Close ends the link. A simultaneous handshake must close its own client.

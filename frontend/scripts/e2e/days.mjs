@@ -21,7 +21,7 @@ check('nothing before the first day is read, offered or opened by a link', async
   for (const by of ['week', 'month', 'year']) {
     await press(p, `by:${by}`);
     const v = await view(p);
-    assert.deepEqual([v.can, v.squares - v.none, await p.locator('button.sq').count()], [[false, false], 1, 1], `${by}: one day to look at`);
+    assert.deepEqual([v.can, v.squares, await p.locator('button.sq').count()], [[false, false], 1, 1], `${by}: one day to look at`);
   }
   assert.ok(days.length && days.every((d) => d === D2), days.join());
   await go(p, `${DEMO}&first=2026-12-17`);
@@ -119,7 +119,7 @@ check('a host that tells of changes: a day stays until its new answer and also w
   for (const what of [[D1], 'all']) {
     await p.evaluate((what) => { z.hold = true; z.reads = []; announce(what); }, what);
     const v = await view(p);
-    assert.deepEqual([v.head, v.rows.length, await reads(p)], ['4小时22分', 5, what === 'all' ? ['2026-11-30', D1] : [D1]], `${what}: shown until the answer`);
+    assert.deepEqual([v.head, v.rows.length, await reads(p)], ['4小时22分', 4, what === 'all' ? ['2026-11-30', D1] : [D1]], `${what}: shown until the answer`);
     await free(p, null, false);
     assert.equal((await view(p)).head, what === 'all' ? '没读出来' : '4小时22分', `${what}: failed`);
   }
@@ -162,6 +162,7 @@ check('rankings have to match the counted timeline: added, missing, renamed, twi
 check('an app the new data knows nothing of: its page says so, and the log tells no name and no words of the source', async () => {
   const p = await host('files', { iso: `${D1}T18:00:00+08:00` }, { tz: SH }), log = [];
   p.on('console', (m) => log.push(m.text()));
+  for (const browser of await p.locator('.rank [data-sites]').all()) await browser.click();
   await p.click('.rank [data-app="site:learn.example"]');
   await at(p, 'app');
   assert.deepEqual(await says(p, 'self', 'head'), ['learn.example', '40分']);

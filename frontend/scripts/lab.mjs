@@ -76,10 +76,24 @@ export async function seen(p, look, arg) {
  * 4.5 to 1, large ones and those of what cannot be used or is yet to come 3.
  */
 export const readable = async (p, where) => {
+  // The toast goes by its own clock. It stays as it is now until the reading is
+  // done: gone halfway, its white words would be measured against the page.
+  const stay = (held) => p.evaluate((held) => {
+    for (const t of document.querySelectorAll('.toast')) {
+      const on = t.classList.contains('show');
+      for (const [k, v] of Object.entries({ transition: 'none', opacity: on ? '1' : '0', visibility: on ? 'visible' : 'hidden', translate: on ? '-50%' : '-50% 12px' })) t.style[k] = held ? v : '';
+      t.toggleAttribute('data-held', held && on);
+    }
+  }, held);
+  await stay(true);
+  try { await measure(p, where); } finally { await stay(false); }
+};
+
+async function measure(p, where) {
   // One colour may still be fading into another.
   await p.evaluate(() => Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))));
   const words = await p.evaluate(() => {
-    const out = [], walk = document.createTreeWalker(document.querySelector('dialog[open]') ?? document.querySelector('#root'), NodeFilter.SHOW_TEXT), range = document.createRange();
+    const out = [], walk = document.createTreeWalker(document.querySelector('dialog[open]') ?? document.querySelector('#root, #fly'), NodeFilter.SHOW_TEXT), range = document.createRange();
     // However a colour is written, painting it tells its red, green, blue and how much of it covers.
     const brush = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), known = new Map();
     const paint = (c) => {
@@ -95,7 +109,7 @@ export const readable = async (p, where) => {
     for (let n; (n = walk.nextNode());) {
       const e = n.parentElement, c = getComputedStyle(e);
       // What is on its way out is not read any more.
-      if (!n.data.trim() || e.closest('.tile, option, .toast:not(.show)') || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (!n.data.trim() || e.closest('.tile, option, .toast:not(.show, [data-held])') || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
       let shown = 1;
       for (let x = e; x; x = x.parentElement) shown *= Number(getComputedStyle(x).opacity);
       range.selectNodeContents(n);
@@ -135,7 +149,7 @@ export const readable = async (p, where) => {
   }), words);
   await p.evaluate(() => { document.adoptedStyleSheets = []; });
   assert.deepEqual([...new Set(bad)], [], `hard to read ${where}`);
-};
+}
 
 export async function until(f, what, ms = 8000) {
   for (const end = Date.now() + ms; ;) {
@@ -151,6 +165,9 @@ const zoneAt = (off) => ({ off: off * 3600, name: off ? `Etc/GMT${off > 0 ? '-' 
 /** A fixed-offset zone where it is early afternoon now: a run around midnight sees the same days. */
 export const noonZone = () => zoneAt(13 - new Date().getUTCHours());
 
+/** Seconds a zone is ahead of UTC now, to the hour below. */
+const offsetOf = (name) => { const at = new Date(), there = new Date(at.toLocaleString('en-US', { timeZone: name })), utc = new Date(at.toLocaleString('en-US', { timeZone: 'UTC' })); return Math.floor((there - utc) / 3600000) * 3600; };
+
 /** Where somebody looks at that host: by night, already or still on another date, or on the late morning of the same. */
 const viewerZone = ({ off }, night) => { const h = off / 3600; return zoneAt(night ? (h > 1 ? h - 14 : h + 12) : h - 2).name; };
 
@@ -164,10 +181,14 @@ const freePort = () => new Promise((ok, no) => {
  * A profile in a new temporary directory and its background. `consentDays`:
  * Editor and Chat were agreed to that long ago. `settings`: a profile with
  * these settings instead, whose last run ended cleanly unless `unclean`.
- * `categories`: with those of its own.
+ * `categories`: with those of its own. `history`: records that are in the
+ * database before it starts. `files`: more files of the profile, by name, as
+ * they are. `zoneName`: the host's zone, one with daylight
+ * saving say, instead of noonZone(). `system`: the display language of the
+ * Windows stood in for, Chinese when not said.
  */
-async function background(bin, dist, { consentDays = 0, settings = null, categories = null, unclean = false, lastExit = null, settled = '' } = {}) {
-  const data = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-')), zone = noonZone(), addr = `127.0.0.1:${await freePort()}`, origin = `http://${addr}`;
+export async function background(bin, dist, { files = null, consentDays = 0, settings = null, categories = null, unclean = false, lastExit = null, settled = '', history = null, zoneName = null, system = '' } = {}) {
+  const data = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-')), zone = zoneName ? { name: zoneName, off: offsetOf(zoneName) } : noonZone(), addr = `127.0.0.1:${await freePort()}`, origin = `http://${addr}`;
   if (settings) {
     const at = '2026-01-01T01:00:00Z', file = (path, value) => writeFileSync(join(data, path), JSON.stringify(value), { mode: 0o600 });
     file('settings.json', { version: 2, rev: 1, mode: 'automatic', consent: { granted: true, at, textVersion: 3 }, paused: false, autostart: false, sites: { enabled: false }, apps: [], domains: [], ...settings });
@@ -176,7 +197,9 @@ async function background(bin, dist, { consentDays = 0, settings = null, categor
     if (lastExit) file('state/last-exit.json', { at, committed: 1, ...lastExit });
     else if (!unclean) file('state/last-exit.json', { code: 0, reason: 'ok', at, committed: 1 });
   }
-  const proc = spawn(bin, ['-dist', dist, '-data', data, '-addr', addr, '-zone', zone.name, ...(consentDays ? ['-seed-consent-days', String(consentDays)] : []), ...(settled ? ['-settled', settled] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const [name, content] of Object.entries(files ?? {})) writeFileSync(join(data, name), content, { mode: 0o600 });
+  if (history) writeFileSync(join(data, 'seed-history.json'), JSON.stringify(history), { mode: 0o600 });
+  const proc = spawn(bin, ['-dist', dist, '-data', data, '-addr', addr, '-zone', zone.name, ...(consentDays ? ['-seed-consent-days', String(consentDays)] : []), ...(settled ? ['-settled', settled] : []), ...(history ? ['-history', join(data, 'seed-history.json')] : []), ...(system ? ['-system-language', system] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   for (const s of [proc.stdout, proc.stderr]) s.on('data', (b) => { log += b; });
   const gone = new Promise((ok) => proc.on('exit', ok));
@@ -225,6 +248,9 @@ function gate(hold) {
     if (!seen || now.statusRev > seen.statusRev) seen = now;
     return now;
   };
+  const later = window.setTimeout.bind(window);
+  // 6000 ms: how long such an offer is shown (src/ui/toast.ts).
+  window.setTimeout = (run, ms, ...rest) => (window.gate.keep && ms === 6000 ? 0 : later(run, ms, ...rest));
   const g = window.gate = {
     /** The next answer to each of these waits, in this order; `held` names the one that does until `free()`. */
     hold, held: '', free() {},
@@ -234,6 +260,8 @@ function gate(hold) {
     push(msg) { emit?.({ data: JSON.stringify(msg) }); },
     /** From the next change on the background seems to be applying settings, until `done()`. */
     slow: false,
+    /** An offer to take something back stays from now on, however long the test takes to get to it. */
+    keep: false,
     done() { g.slow = changed = false; last = null; for (const go of late.splice(0)) go(); },
   };
   window.fetch = async (url, init) => {
@@ -276,8 +304,8 @@ function gate(hold) {
  * back. `sent`: what the page asked the background; `lists`: the app lists it
  * asked for.
  */
-async function open(browser, host, { width = 1280, height = 860, hold = [] } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, locale: 'zh-CN' }), p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
+export async function open(browser, host, { width = 1280, height = 860, hold = [], locale = 'zh-CN' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, locale }), p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
   const zone = (night) => cdp.send('Emulation.setTimezoneOverride', { timezoneId: viewerZone(host.zone, night) });
   const turn = async (look) => {
     // At once: how it fades is looked at in e2e.mjs.
@@ -306,7 +334,7 @@ async function open(browser, host, { width = 1280, height = 860, hold = [] } = {
 export const flat = (s) => s.replace(/\s/g, '');
 
 /** Hands and eyes for a window. */
-function tools({ p, sent, turn }, host, out) {
+export function tools({ p, sent, turn }, host, out) {
   const act = (cmd) => p.locator(`[data-dact="${cmd}"]`);
   const shown = (page) => p.locator(`main.${page}:not([data-wait])`).waitFor();
   /** What these say, without spaces, without the letters that stand for pictures and what a closed menu holds. */
@@ -355,6 +383,8 @@ function tools({ p, sent, turn }, host, out) {
     /** Settings seem to take long from the next change on. */
     slow: () => p.evaluate(() => { window.gate.slow = true; }),
     done: () => p.evaluate(() => window.gate.done()),
+    /** Offers to take something back do not run out from now on. */
+    keepOffers: () => p.evaluate(() => { window.gate.keep = true; }),
   };
 }
 

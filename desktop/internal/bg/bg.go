@@ -19,15 +19,22 @@ import (
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/dataops"
 	"ohmytai/desktop/internal/hostapi"
 	"ohmytai/desktop/internal/instance"
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/lang"
+	"ohmytai/desktop/internal/langfile"
 	"ohmytai/desktop/internal/paths"
+	"ohmytai/desktop/internal/pause"
+	"ohmytai/desktop/internal/recovery"
 	"ohmytai/desktop/internal/rest"
 	"ohmytai/desktop/internal/settings"
 	"ohmytai/desktop/internal/supervisor"
+	"ohmytai/desktop/internal/swap"
 	"ohmytai/desktop/internal/tray"
 	"ohmytai/desktop/internal/uiproc"
+	"ohmytai/desktop/internal/websites"
 	"ohmytai/desktop/internal/webview2"
 	"ohmytai/desktop/internal/winutil"
 	"ohmytai/desktop/internal/zone"
@@ -41,18 +48,24 @@ type Options struct {
 	Settled  string // "first" or "update" when launched after settling into home
 
 	// Test and tooling overrides.
-	Inspect           appid.Inspect
-	ReadArtwork       appid.Reader
-	Layout            *paths.Layout
-	Zone              *zone.Provider
-	Start             func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error)
-	Listen            func(kind string) (ipc.Listener, error)
-	Verify            func(ipc.Conn) bool
-	Spawn             func() (uiproc.Proc, error)
-	WebView2          func() bool
-	Ready             func(*Host)  // called once everything is wired
-	Warn              func(string) // synthetic substitute for the native exit warning
-	Timings           supervisor.Timings
+	Inspect     appid.Inspect
+	ReadArtwork appid.Reader
+	Layout      *paths.Layout
+	Zone        *zone.Provider
+	Start       func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error)
+	Listen      func(kind string) (ipc.Listener, error)
+	Verify      func(ipc.Conn) bool
+	Spawn       func() (uiproc.Proc, error)
+	SpawnPanel  func() (uiproc.Proc, error) // without it a click opens the window
+	WebView2    func() bool
+	// SystemLanguage is the display language of Windows, such as "zh-CN".
+	SystemLanguage func() string
+	Ready          func(*Host)  // called once everything is wired
+	Warn           func(string) // synthetic substitute for the native exit warning
+	Notify         func(string) // synthetic substitute for the tray notification
+	Timings        supervisor.Timings
+	// Web replaces the system's part of the website statistics.
+	Web               *Web
 	Rest              func(idle bool) // instead of rest.Release, and how long nothing happens before it
 	RestAfter         time.Duration
 	IdleRestInterval  time.Duration         // default rest.DefaultIdleInterval (20m)
@@ -88,13 +101,19 @@ func Run(o Options) int {
 		return 1
 	}
 
+	system := o.SystemLanguage
+	if system == nil {
+		system = winutil.UILanguage
+	}
+	windows := system()
 	layout := paths.Layout{}
 	if o.Layout != nil {
 		layout = *o.Layout
 	} else if layout, err = paths.Default(); err != nil {
-		winutil.MessageBox("OhMyTai", "找不到本地应用数据目录，OhMyTai 无法启动。", winutil.MBOK|winutil.MBIconError)
+		winutil.MessageBox("OhMyTai", noDataDir.In(lang.Resolve(lang.System, windows)), winutil.MBOK|winutil.MBIconError)
 		return 1
 	}
+	words := langfile.Open(layout.Language, windows)
 	h := &Host{}
 	logName := fmt.Sprintf("background-%d.log", session)
 	var unpin func()
@@ -136,6 +155,17 @@ func Run(o Options) int {
 		return webview2.System().Status()
 	}
 
+	notify := o.Notify
+	if notify == nil {
+		notify = func(text string) { tr.Balloon("OhMyTai", text) }
+	}
+	announce := &announcer{fromUser: o.FromUser}
+	remind := o.Notify
+	if remind == nil {
+		remind = func(text string) { tr.Remind("OhMyTai", text) }
+	}
+	var day *todayText
+
 	var fallbackShown bool
 	refresh := func() {
 		// Called even from Stop: never wait on process management or I/O.
@@ -143,6 +173,7 @@ func Run(o Options) int {
 		defer uiMu.Unlock()
 		st := sup.Status()
 		v := viewOf(st, currentUI)
+		v.Today = day.text(st.Language)
 		v.UIDown = h.uiDown.Load()
 		// If the activation pipe is down too, double clicking cannot
 		// restore the native controls. Keep them on the taskbar.
@@ -166,7 +197,40 @@ func Run(o Options) int {
 	}
 
 	setAuto, readAuto := autostartHooks(image)
+	files := swap.Swapper{Dir: layout.Dir}
+	var jobs *dataops.Service
+	web := o.Web
+	if web == nil {
+		web = systemWeb(sid, session, image)
+	}
+	var sites *websites.Service
+	var website collector.Website
+	loaded := func() {}
+	if web != nil {
+		sites = newWebsites(*web, layout, sid, logf)
+		sites.Changed = func(rev uint64) {
+			sup.SetAux(func(x *supervisor.Status) { x.WebsitesRev = max(x.WebsitesRev, rev) })
+		}
+		website = sites.Front
+		// Writing files and the registry must not hold up the start.
+		loaded = func() { go sites.Open() }
+	}
 	d := supervisor.Deps{
+		Website: website,
+		Loaded:  loaded,
+		// Asked once the data directory is ours: what an earlier run left
+		// half done is finished, and its work files go.
+		Resume: func() error {
+			jobs.Clean()
+			return files.Resume()
+		},
+		Recover: func(ctx context.Context) (bool, error) {
+			done, err := recovery.Run(ctx, files, filepath.Base(layout.DB), time.Now())
+			if done || err != nil {
+				logf("database_recovery ok=%t", done)
+			}
+			return done, err
+		},
 		DBPath:   layout.DB,
 		IconsDir: layout.Icons,
 		UserSID:  sid,
@@ -204,6 +268,9 @@ func Run(o Options) int {
 			return h.log.enable(filepath.Join(layout.Logs, logName), sid)
 		},
 		Settings:          &settings.Store{Path: layout.Settings, Categories: layout.Categories},
+		NamesPath:         layout.Names,
+		CorrectionsPath:   layout.Corrections,
+		SuggestionsPath:   layout.Suggestions,
 		State:             settings.State{Dir: layout.State},
 		Open:              activity.Open,
 		Start:             o.Start,
@@ -221,6 +288,13 @@ func Run(o Options) int {
 		OnStatus: func(st supervisor.Status) {
 			api.OnStatus(st)
 			refresh()
+			day.follow(st.Phase, st.CorrectionsRev)
+			if text := announce.next(st); text != "" {
+				go notify(text) // telling must never hold up recording
+			}
+			if announce.lostEnd(st) {
+				go remind(endlessNotice.In(st.Language))
+			}
 			// The Store before this one has left memory behind.
 			if storeGen.Swap(st.StoreGen) != st.StoreGen {
 				tidy.Soon()
@@ -229,30 +303,33 @@ func Run(o Options) int {
 		OnChange: func(c collector.Change, g uint64) {
 			api.OnChange(c, g)
 		},
-		Logf:    logf,
-		Settled: o.Settled,
-		T:       o.Timings,
+		Logf:     logf,
+		Settled:  o.Settled,
+		T:        o.Timings,
+		Language: words.State(),
 	}
 	if d.Start == nil {
 		d.Start = collector.Start
 	}
 	sup = supervisor.New(d)
 	h.Sup = sup
+	day = &todayText{read: daySeconds(sup, z), today: dateNow(z), changed: refresh}
 
 	// step 6 (before pipes accept): an orphan window from a previous background
 	adopt := instance.Exists(instance.UIName(sid))
-	spawn := o.Spawn
+	spawn, spawnPanel := o.Spawn, o.SpawnPanel
 	if spawn == nil {
-		spawn = uiproc.SpawnUI(image)
+		spawn, spawnPanel = uiproc.SpawnUI(image), uiproc.SpawnUI(image, "--panel")
 	}
 	mgr = uiproc.New(uiproc.Deps{
 		Spawn:         spawn,
+		SpawnPanel:    spawnPanel,
 		Open:          uiproc.OpenPID,
 		MutexExists:   func() bool { return instance.Exists(instance.UIName(sid)) },
 		WebView2State: wvState,
 		UIDown:        h.uiDown.Load,
 		AllowFG:       winutil.AllowForeground,
-		Focus:         func() { api.Focus() },
+		Send:          func(a uiproc.Ask) { send(api, a) },
 		Native:        func() { refresh(); tr.ShowStatus() },
 		TrayDown: func() bool {
 			state := sup.Status().Tray
@@ -271,6 +348,15 @@ func Run(o Options) int {
 	currentUI = mgr.Snapshot()
 	api = hostapi.New(sup, z, mgr)
 	h.API = api
+	jobs = &dataops.Service{Layout: layout, Host: sup, Now: time.Now, Logf: logf,
+		Language: func() lang.Lang { return sup.Status().Language },
+		Zone:     func() *time.Location { loc, _ := z.Current(); return loc },
+		After:    func() { tidy.Soon() }}
+	api.Data = jobs
+	api.Language = &switcher{words: words, sup: sup}
+	if sites != nil {
+		api.Websites = sites
+	}
 	release, after := o.Rest, o.RestAfter
 	if release == nil {
 		release, after = rest.Release, 4*time.Second
@@ -314,13 +400,28 @@ func Run(o Options) int {
 	}
 
 	// Construct the entire graph before starting callbacks or accepting peers.
+	// say words a notice in the language in force.
+	say := func(t lang.Text) string { return t.In(sup.Status().Language) }
 	tr = tray.New(tray.Callbacks{
 		Show: func() { h.show() },
-		Pause: func(rev uint64) {
-			if _, e := sup.SetPaused(true, rev); e != nil {
+		Panel: func(c tray.Click) {
+			if sup.Status().Phase != supervisor.Stopping {
+				mgr.Panel(clickBytes(c))
+			}
+		},
+		Hover: day.update,
+		Minute: func(inUse bool) {
+			day.expire()
+			if sup.Minute(inUse) {
+				remind(say(stillPaused))
+			}
+		},
+		Wake: sup.RecheckPause,
+		Pause: func(rev uint64, choice string) {
+			if _, e := sup.PauseFor(pause.Choice(choice), rev); e != nil {
 				logf("tray_pause code=%s", e.Code)
 				if e.Code == ipc.CodeConflict {
-					tr.Balloon("OhMyTai", "记录状态已变化，请核对后重新操作。")
+					tr.Balloon("OhMyTai", say(recordingMoved))
 				}
 			}
 			refresh()
@@ -329,10 +430,10 @@ func Run(o Options) int {
 			if _, e := sup.SetPaused(false, rev); e != nil {
 				logf("tray_resume code=%s", e.Code)
 				if e.Code == ipc.CodeConflict {
-					tr.Balloon("OhMyTai", "记录状态已变化，请核对后重新操作。")
+					tr.Balloon("OhMyTai", say(recordingMoved))
 				}
 				if e.Code == ipc.CodeStorage {
-					tr.Balloon("OhMyTai", "无法保存设置，记录仍保持暂停。")
+					tr.Balloon("OhMyTai", say(stayedPaused))
 				}
 			}
 			refresh()
@@ -341,7 +442,7 @@ func Run(o Options) int {
 			if _, e := sup.Retry(rev); e != nil {
 				logf("tray_retry_phase code=%s", e.Code)
 				if e.Code == ipc.CodeConflict {
-					tr.Balloon("OhMyTai", "状态已变化，请核对后重新操作。")
+					tr.Balloon("OhMyTai", say(stateMoved))
 				}
 			}
 		},
@@ -405,14 +506,20 @@ func Run(o Options) int {
 		rest.IdleTrim(sup.StopBegan(), idleInterval, idleThreshold, func() bool { return api.Windows() == 0 }, measureWS, release)
 	}()
 
-	// step 15 and notices: open the window once the start-up phase is known.
-	go h.afterStart(o.FromUser)
+	// step 15: open the window once the start-up phase is known.
+	if o.FromUser {
+		go h.afterStart()
+	}
 	tidy.Soon() // for what starting leaves behind
 	if o.Ready != nil {
 		o.Ready(h)
 	}
 
 	res := sup.Run()
+	if sites != nil {
+		sites.Close()
+	}
+	jobs.Close()
 	tidy.Stop()
 	<-idleDone
 	mgr.Stop()
@@ -424,7 +531,7 @@ func Run(o Options) int {
 	}
 	if !res.SystemEnd && (res.Code == 10 || res.Code == 12) {
 		w := sup.Status().Write
-		text := exitNotice(res.Reason, w.Lost, w.Unconfirmed)
+		text := exitNotice(sup.Status().Language, res.Reason, w.Lost, w.Unconfirmed)
 		if o.Warn != nil {
 			o.Warn(text)
 		} else {
@@ -452,7 +559,7 @@ func (h *Host) serve(srv *ipc.Server, l ipc.Listener) {
 		h.pipeDown(srv.Kind)
 		h.Sup.SetAux(func(s *supervisor.Status) { s.IPC = "failed" })
 		h.refresh() // the other listener may already have published "failed"
-		h.Tray.Balloon("OhMyTai", "本机通信中断。请从托盘或状态窗口退出后重新启动。")
+		h.Tray.Balloon("OhMyTai", linkDown.In(h.Sup.Status().Language))
 		h.log.printf("pipe_stopped kind=%s", srv.Kind)
 	}
 }
@@ -493,17 +600,15 @@ func (h *Host) checkWindows(waits ...time.Duration) {
 	}
 }
 
-// afterStart waits for the first phase after starting. If the user started
-// the program directly it opens the window (§4.2 step 15), which also tells
-// about an unproven last exit. Otherwise a notification does, once.
-func (h *Host) afterStart(fromUser bool) {
+// afterStart waits for the first phase after starting and then, because the
+// user started the program directly, opens the window (§4.2 step 15), which
+// also tells about an unproven last exit.
+func (h *Host) afterStart() {
 	for i := 0; i < 600; i++ {
 		st := h.Sup.Status()
 		if st.Phase != supervisor.Starting && st.Phase != supervisor.Opening {
-			if fromUser && st.Phase != supervisor.Stopping {
+			if st.Phase != supervisor.Stopping {
 				h.UI.Show()
-			} else if notice := startupNotice(st); notice != "" {
-				h.Tray.Balloon("OhMyTai", notice)
 			}
 			return
 		}
@@ -513,50 +618,27 @@ func (h *Host) afterStart(fromUser bool) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	if fromUser {
-		h.UI.Show() // still opening after a minute: show the status anyway
-	}
+	h.UI.Show() // still opening after a minute: show the status anyway
 }
 
-func recoveryNotice(st supervisor.Status) string {
-	var notice string
-	if st.LastExit != nil && *st.LastExit != "ok" {
-		notice = "上次" + exitNotice(*st.LastExit, st.LastLost, st.LastUnconfirmed)
-	}
-	if st.Settings == "reset" {
-		notice += "设置文件已损坏，已保留原件，需重新同意。"
-	}
-	return notice
-}
-
-func startupNotice(st supervisor.Status) string {
-	notice := recoveryNotice(st)
-	if st.Unclean && notice == "" {
-		notice = "上次没能确认正常结束。"
-	}
-	if st.Unclean && st.Consent && st.Paused {
-		notice += "现在先暂停着，确认没问题就可以恢复记录。"
-	}
-	return notice
-}
-
-func exitNotice(reason string, lost, unknown int) string {
-	text := "退出没有做完。"
+func exitNotice(l lang.Lang, reason string, lost, unknown int) string {
+	head := exitUnfinished
 	switch reason {
 	case "source_failed":
-		text = "运行时记录中断过，可能少记了一会儿。"
+		head = exitSource
 	case "close_failed":
-		text = "没能确认数据库已经关好。数据文件请先留着别动。"
+		head = exitClose
 	case "write_failed":
-		text = "运行时写入出错。数据文件请先留着别动。"
+		head = exitWrite
 	}
+	var gone, unsure string
 	if lost > 0 {
-		text += fmt.Sprintf("已确认丢失 %d 秒。", lost)
+		gone = exitLost.Format(l, lost)
 	}
 	if unknown > 0 {
-		text += fmt.Sprintf("有 %d 秒尚未确认是否保存。", unknown)
+		unsure = exitUnknown.Format(l, unknown)
 	}
-	return text
+	return sentences(l, head.In(l), gone, unsure)
 }
 
 // viewOf maps status and window ownership to the tray view.
@@ -567,7 +649,7 @@ func viewOf(st supervisor.Status, ui uiproc.Snapshot) tray.View {
 	if newLoss || writeLive {
 		lost, unconfirmed = st.Write.Lost, st.Write.Unconfirmed
 	}
-	v := tray.View{Phase: st.Phase, Code: st.Code, Paused: st.Paused, Consent: st.Consent, Unclean: st.Unclean,
+	v := tray.View{Language: st.Language, Resumes: st.Resumes, Phase: st.Phase, Code: st.Code, Paused: st.Paused, Consent: st.Consent,
 		StatusRev: st.StatusRev, CaptureRev: st.CaptureRev, IPCFailed: st.IPC != "ok", ReadStalled: st.Read != "ok",
 		WriteBad: newLoss || writeLive, SettingsBad: st.Settings == "unsaved",
 		RecoveryNotice: recoveryNotice(st), WriteNear: st.Write.Near,

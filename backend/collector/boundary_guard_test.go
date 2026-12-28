@@ -25,7 +25,7 @@ func reasonAt(t *testing.T, d activity.DaySnapshot, at time.Time) activity.Reaso
 
 func TestUncertainIntervalStaysUnobserved(t *testing.T) {
 	for _, name := range []string{
-		"other app", "other site", "unknown mode", "video starts", "video ends", "input within interval",
+		"other app", "unknown mode", "video starts", "video ends", "input within interval",
 		"lost", "invalid", "lock", "sleep", "private", "excluded", "pause", "quick pause", "backstep",
 		"clock skew", "long interval", "future input", "wrap", "no foreground",
 	} {
@@ -41,8 +41,6 @@ func TestUncertainIntervalStaysUnobserved(t *testing.T) {
 				case "other app":
 					b = atMillis(start, 2000)
 					b.Video = true
-				case "other site":
-					b.Domain = "other.example"
 				case "unknown mode":
 					b.Mode, b.Domain = observe.Unverified, ""
 				case "video starts":
@@ -98,6 +96,33 @@ func TestUncertainIntervalStaysUnobserved(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A change of site within one app does not make the second between the two
+// readings uncertain: it is the app's, and no site's. So an app's time is the
+// same whether or not its sites are known.
+func TestChangeOfSiteKeepsTheApp(t *testing.T) {
+	s := open(t, ":memory:", rules())
+	drive(t, s, func(h *collector.Session, k observe.Sink) {
+		a := atMillis(start, 999)
+		a.App, a.Browser, a.Mode, a.Domain, a.Video = "Chrome", true, observe.Ordinary, "learn.example", true
+		b := within(a, 1001)
+		b.Domain = "other.example"
+		submit(k, a)
+		submit(k, b)
+		submit(k, within(b, 1000))
+	})
+	d := day(t, s, start)
+	between := start.Add(time.Second)
+	for _, v := range d.Unified.Timeline {
+		if !between.Before(v.Start) && between.Before(v.End) {
+			if v.App != "Chrome" || v.Domain != "" {
+				t.Fatalf("the second between two sites: %+v", v)
+			}
+			return
+		}
+	}
+	t.Fatal("the second between two sites was lost", d.Details)
 }
 
 func TestNativeSwitchWithinOneApp(t *testing.T) {

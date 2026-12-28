@@ -23,6 +23,8 @@ import (
 	"ohmytai/desktop/internal/appid"
 	"ohmytai/desktop/internal/instance"
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/lang"
+	"ohmytai/desktop/internal/langfile"
 	"ohmytai/desktop/internal/paths"
 	"ohmytai/desktop/internal/uilink"
 	"ohmytai/desktop/internal/webview2"
@@ -39,11 +41,14 @@ const (
 	ExitNoBg        = 2
 	ExitNoWebView2  = 3
 	ExitBuildDiffer = 4
+	ExitPanelFailed = 5 // the tray panel did not come up
 )
 
 // Options for Run.
 type Options struct {
 	Build string
+	// Panel: the process was started for the tray panel, not the main window.
+	Panel bool
 	// Activate sends ui.show over -ctl (used when another window exists).
 	Activate func() int
 }
@@ -65,6 +70,10 @@ type HostService struct {
 
 	lookPath string
 	saving   sync.Mutex // orders the saves of the look
+
+	languagePath string // where the choice of language is kept
+
+	desk *desk // set before the window thread runs
 }
 
 // Reply wraps a pipe result for the page.
@@ -73,6 +82,9 @@ type Reply struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *ipc.Error      `json:"error,omitempty"`
 }
+
+// language is the one in force now, for what this process says itself.
+func (h *HostService) language() lang.Lang { return langfile.At(h.languagePath, winutil.UILanguage()) }
 
 // Call forwards one allowed method. A cancel from the page cancels ctx,
 // which sends cancel{id} on the pipe.
@@ -116,15 +128,16 @@ func (h *HostService) PickApp(ctx context.Context, ref uilink.Ref) *appid.Choice
 	if _, err := h.link.CallFor(ctx, "settings.get", json.RawMessage("{}"), ref); err != nil || !appid.Interactive() {
 		return nil
 	}
+	l := h.language()
 	p, err := h.app.Dialog.OpenFile().
-		SetTitle("选择应用程序").
-		AddFilter("应用程序 (*.exe)", "*.exe").
+		SetTitle(pickApp.In(l)).
+		AddFilter(appFiles.In(l), "*.exe").
 		CanChooseFiles(true).
 		PromptForSingleSelection()
 	if err != nil || p == "" {
 		return nil
 	}
-	choice := appid.PickFile(p)
+	choice := appid.PickFile(p, l)
 	if i := h.link.Info(); i.Ref != ref || i.State != uilink.Connected || ctx.Err() != nil || !appid.Interactive() {
 		return nil
 	}
@@ -141,11 +154,96 @@ func (h *HostService) ListApps(ctx context.Context, source string, ref uilink.Re
 	}
 	bounded, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	values := appid.Choices(bounded, source)
+	values := appid.Choices(bounded, source, h.language())
 	if i := h.link.Info(); i.Ref != ref || i.State != uilink.Connected || ctx.Err() != nil || !appid.Interactive() {
 		return nil
 	}
 	return values
+}
+
+// Backup, ExportCSV and ChooseBackup show the window's own dialog and start
+// the data job on the file picked there; the page never names a path. They
+// return nil when nothing was picked.
+func (h *HostService) Backup(ctx context.Context, ref uilink.Ref) *Reply {
+	return h.picked(ctx, "data.backup", nil, ref, func() (string, error) {
+		l := h.language()
+		path, err := h.app.Dialog.SaveFile().
+			SetMessage(backupHolds.In(l)).
+			SetFilename(backupName(time.Now(), l)).
+			AddFilter(backupFiles.In(l)+" (*"+backupExtension+")", "*"+backupExtension).
+			AttachToWindow(h.window()).
+			PromptForSingleSelection()
+		return saveAs(path, backupExtension), err
+	})
+}
+
+func (h *HostService) ExportCSV(ctx context.Context, kind, from, to string, ref uilink.Ref) *Reply {
+	return h.picked(ctx, "data.export", map[string]string{"kind": kind, "from": from, "to": to}, ref, func() (string, error) {
+		l := h.language()
+		path, err := h.app.Dialog.SaveFile().
+			SetMessage(csvHolds.In(l)).
+			SetFilename(exportName(kind, from, to, l)).
+			AddFilter(csvFiles.In(l), "*.csv").
+			AttachToWindow(h.window()).
+			PromptForSingleSelection()
+		return saveAs(path, ".csv"), err
+	})
+}
+
+func (h *HostService) ChooseBackup(ctx context.Context, ref uilink.Ref) *Reply {
+	return h.picked(ctx, "data.inspect", nil, ref, func() (string, error) {
+		l := h.language()
+		return h.app.Dialog.OpenFile().
+			SetTitle(pickBackup.In(l)).
+			AddFilter(backupFiles.In(l)+" (*"+backupExtension+")", "*"+backupExtension).
+			CanChooseFiles(true).
+			AttachToWindow(h.window()).
+			PromptForSingleSelection()
+	})
+}
+
+func (h *HostService) window() application.Window {
+	if w := h.win.Load(); w != nil {
+		return w
+	}
+	return nil
+}
+
+// picked runs one dialog at a time.
+func (h *HostService) picked(ctx context.Context, method string, params map[string]string, ref uilink.Ref, dialog func() (string, error)) *Reply {
+	if !h.listing.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer h.listing.Store(false)
+	r, e := h.link.Picked(ctx, method, params, ref, func() string {
+		if !appid.Interactive() {
+			return ""
+		}
+		p, err := dialog()
+		if err != nil || !appid.Interactive() {
+			return ""
+		}
+		return p
+	})
+	if r == nil && e == nil {
+		return nil
+	}
+	return &Reply{Ref: ref, Result: r, Error: e}
+}
+
+// SavedLook reads the look again, which restoring a backup may have replaced,
+// and takes its panes. Nil: nothing is chosen.
+func (h *HostService) SavedLook() *Look {
+	h.saving.Lock()
+	defer h.saving.Unlock()
+	l := loadLook(h.lookPath)
+	application.InvokeAsync(func() {
+		h.look = l
+		if w := h.win.Load(); w != nil {
+			w.SetBackgroundColour(pane(h.look, h.dark))
+		}
+	})
+	return l
 }
 
 // SetLook keeps the user's choice of colours for the next start and takes its
@@ -267,13 +365,28 @@ func Run(o Options) int {
 	}
 	if !owned {
 		m.Release()
-		if o.Activate != nil {
+		// The window that is there gets the click from the background.
+		if o.Activate != nil && !o.Panel {
 			o.Activate()
 		}
 		return ExitOK
 	}
 	defer m.Release()
 
+	// Where the data is, as a path only: nothing is checked or opened yet.
+	layout, layoutErr := paths.Default()
+	say := func(t lang.Text) string { return t.In(langfile.At(layout.Language, winutil.UILanguage())) }
+
+	// A process started for the panel says nothing by itself: it ends, and the
+	// background opens the main window, which does.
+	tell := func(text string, flags uint32) int {
+		if o.Panel {
+			return 0
+		}
+		return winutil.MessageBox("OhMyTai", text, flags)
+	}
+
+	var requests inbox
 	var appP atomic.Pointer[application.App]
 	var winP atomic.Pointer[application.WebviewWindow]
 	emit := func(name string, data any) {
@@ -289,12 +402,8 @@ func Run(o Options) int {
 		},
 		BgExists: func() bool { return instance.Exists(instance.BgName(sid)) },
 		OnEvent: func(ev uilink.Event) {
-			switch ev.N {
-			case "ui.focus":
-				if w := winP.Load(); w != nil {
-					application.InvokeAsync(func() { w.Restore(); w.Show(); w.Focus() })
-				}
-			case "app.exiting":
+			requests.take(ev.N, ev.P)
+			if ev.N == "app.exiting" {
 				if a := appP.Load(); a != nil {
 					application.InvokeAsync(a.Quit)
 				}
@@ -311,12 +420,12 @@ func Run(o Options) int {
 		var bye *ipc.ErrBye
 		switch {
 		case errors.As(err, &bye) && bye.Code == "build_mismatch":
-			winutil.MessageBox("OhMyTai", "正在运行的 OhMyTai 是另一个版本。请从托盘退出后重新打开。", winutil.MBOK|winutil.MBIconWarning)
+			tell(say(otherBuild), winutil.MBOK|winutil.MBIconWarning)
 			return ExitBuildDiffer
 		case errors.As(err, &bye):
 			return ExitOK // ui_exists: the background is waiting for its own window
 		}
-		winutil.MessageBox("OhMyTai", "OhMyTai 后台未运行。请双击 OhMyTai 启动。", winutil.MBOK|winutil.MBIconWarning)
+		tell(say(noBackground), winutil.MBOK|winutil.MBIconWarning)
 		return ExitNoBg
 	}
 	defer link.Close()
@@ -329,12 +438,12 @@ func Run(o Options) int {
 	winutil.Pump(func() { probe = webview2.System() })
 	if probe.Err != nil {
 		link.Status("failed")
-		winutil.MessageBox("OhMyTai", "无法核验 WebView2 运行时。请检查注册表和运行时文件的访问权限。", winutil.MBOK|winutil.MBIconError)
+		tell(say(probeFailed), winutil.MBOK|winutil.MBIconError)
 		return ExitInitFailed
 	}
 	if !probe.OK {
 		link.Status("missing")
-		if winutil.MessageBox("OhMyTai", "未检测到 Microsoft Edge WebView2 运行时，无法打开窗口。可在托盘或状态窗口核对后台状态。\n\n是否打开微软的 WebView2 下载页？", winutil.MBYesNo|winutil.MBIconWarning) == winutil.IDYes {
+		if tell(say(webviewMissing), winutil.MBYesNo|winutil.MBIconWarning) == winutil.IDYes {
 			winutil.OpenURL(webview2.DownloadURL)
 		}
 		return ExitNoWebView2
@@ -342,14 +451,14 @@ func Run(o Options) int {
 
 	// The window owns only the WebView2 profile. Never let a failed path
 	// lookup silently fall back to an executable-relative profile.
-	layout, err := paths.Default()
+	err = layoutErr
 	var unpin func()
 	if err == nil {
 		winutil.Pump(func() { unpin, err = paths.HoldUI(layout, sid) })
 	}
 	if err != nil {
 		link.Status("failed")
-		winutil.MessageBox("OhMyTai", "无法安全访问 WebView2 数据目录，窗口未打开。请检查应用目录的所有者、权限和路径。", winutil.MBOK|winutil.MBIconError)
+		tell(say(profileUnsafe), winutil.MBOK|winutil.MBIconError)
 		return ExitInitFailed
 	}
 	defer unpin()
@@ -358,7 +467,7 @@ func Run(o Options) int {
 		return ExitInitFailed
 	}
 	look := loadLook(layout.Look)
-	svc := &HostService{link: link, win: &winP, image: image, sid: sid, build: o.Build, dataDir: layout.Dir, look: look, lookPath: layout.Look,
+	svc := &HostService{link: link, win: &winP, image: image, sid: sid, build: o.Build, dataDir: layout.Dir, look: look, lookPath: layout.Look, languagePath: layout.Language,
 		dark: look.opensDark(time.Now(), w32.IsCurrentlyDarkMode)}
 	// step 5
 	app := application.New(application.Options{
@@ -366,14 +475,16 @@ func Run(o Options) int {
 		Description: "OhMyTai",
 		Services:    []application.Service{application.NewService(svc)},
 		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(sub)},
-		Windows:     application.WindowsOptions{WebviewUserDataPath: layout.WebView2},
+		// The desk ends the process: a hidden panel must not, and the
+		// background is told first.
+		Windows: application.WindowsOptions{WebviewUserDataPath: layout.WebView2, DisableQuitOnLastWindowClosed: true},
 		ErrorHandler: func(err error) {
 			if svc.ready.Load() {
 				return // after ui.ready Wails handles its own recoverable errors
 			}
 			// §4.4: any error before ui.ready is an initialisation failure.
 			link.Status("failed")
-			winutil.MessageBox("OhMyTai", "无法初始化 WebView2，窗口不能打开。可在托盘或状态窗口核对后台状态。", winutil.MBOK|winutil.MBIconError)
+			tell(say(webviewFailed), winutil.MBOK|winutil.MBIconError)
 		},
 	})
 	svc.app = app
@@ -384,20 +495,13 @@ func Run(o Options) int {
 		return ExitOK
 	}
 	// step 6
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "main",
-		Title:            "OhMyTai",
-		Width:            1296,
-		Height:           808,
-		MinWidth:         720,
-		MinHeight:        560,
-		URL:              look.address(),
-		BackgroundColour: pane(look, svc.dark),
-		Windows:          chrome(look, svc.dark),
-	})
-	winP.Store(win)
+	onScreen := &screen{app: app, svc: svc, link: link}
+	svc.desk = newDesk(onScreen)
+	onScreen.desk = svc.desk
+	svc.desk.start(o.Panel)
+	requests.open(svc.desk)
 	if err := app.Run(); err != nil {
 		return ExitInitFailed
 	}
-	return ExitOK
+	return int(onScreen.code.Load())
 }

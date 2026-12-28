@@ -8,6 +8,7 @@ import (
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/settings"
 )
 
@@ -42,6 +43,8 @@ type registry struct {
 	// The pump calls resolve serially. Never cache a failed, excluded,
 	// package-hosted or unverified result.
 	verified map[appid.Locator]approval
+	// language words the names made up here (labels.go); nil: Chinese.
+	language func() lang.Lang
 }
 
 func newRegistry(s settings.Settings, inspect appid.Inspect, signal chan<- struct{}) *registry {
@@ -113,7 +116,8 @@ func (r *registry) lookup(i appid.Identity) (a settings.App, ok bool) {
 	if r.scope.Mode != settings.Automatic || appid.SystemShell(i.Exe) {
 		return settings.App{}, false
 	}
-	name, category := appid.Suggest(i.Exe)
+	// Kept from here on, so in the language of the first use.
+	name, category := appid.Suggest(i.Exe, r.tongue())
 	return settings.App{ID: i.ID, Exe: i.Exe, Name: name, Category: category, Policy: "Standard", Source: "catalog"}, true
 }
 
@@ -281,13 +285,13 @@ func (s *Supervisor) flushDiscoveries() {
 	if len(added) == 0 {
 		return
 	}
-	saved, err := s.d.Settings.Save(next)
+	saved, err := s.save(next)
 	if err == nil {
 		next = saved
 	}
 	s.update(func(st *Status) { s.set = next; st.Apps = len(next.Apps) })
 	if err != nil {
-		s.markUnsaved()
+		s.markUnsaved(false) // a found app is no pause
 		return
 	}
 	s.clearUnsaved()

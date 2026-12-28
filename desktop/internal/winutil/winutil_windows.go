@@ -40,6 +40,16 @@ func LogonSID() (string, error) {
 	return "", errors.New("winutil: no logon SID")
 }
 
+// UILanguage is the language Windows shows itself in to this user, such as
+// "zh-CN"; "" when the system would not tell.
+func UILanguage() string {
+	tags, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
+	if err != nil || len(tags) == 0 {
+		return ""
+	}
+	return tags[0]
+}
+
 // SessionID of this process.
 func SessionID() (uint32, error) { return ProcessSession(windows.GetCurrentProcessId()) }
 

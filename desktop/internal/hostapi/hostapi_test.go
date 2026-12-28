@@ -49,6 +49,7 @@ type env struct {
 }
 
 type fakeUI struct {
+	left  []uint64
 	mu    sync.Mutex
 	shows int
 	ready []uint32
@@ -59,10 +60,22 @@ func (f *fakeUI) Ready(pid uint32)        { f.mu.Lock(); f.ready = append(f.read
 func (f *fakeUI) WebView2(uint32, string) {}
 func (f *fakeUI) Connected(uint32) bool   { return true }
 func (f *fakeUI) Disconnected(uint32)     {}
+func (f *fakeUI) Attached(uint32)         {}
+func (f *fakeUI) Leaving(_ uint32, ask uint64) {
+	f.mu.Lock()
+	f.left = append(f.left, ask)
+	f.mu.Unlock()
+}
 
 func start(t *testing.T, consented bool, loc *time.Location) *env {
 	t.Helper()
-	dir := t.TempDir()
+	return startWith(t, t.TempDir(), consented, loc, nil)
+}
+
+// startWith is start on a given data directory; change may add to the
+// supervisor's dependencies.
+func startWith(t *testing.T, dir string, consented bool, loc *time.Location, change func(*supervisor.Deps)) *env {
+	t.Helper()
 	if consented {
 		s := settings.Default()
 		s.Consent = settings.Consent{Granted: true, At: "2026-12-01T00:00:00Z", TextVersion: settings.ConsentTextVersion}
@@ -106,6 +119,9 @@ func start(t *testing.T, consented bool, loc *time.Location) *env {
 		T: supervisor.Timings{StandbyRetry: 50 * time.Millisecond, SettingsRetry: 50 * time.Millisecond, ReadBudget: time.Second,
 			ReadStall: 2 * time.Second, StopReadWait: 300 * time.Millisecond, WaitStep: 100 * time.Millisecond,
 			SourceBackoff: []time.Duration{20 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}, SourceWindow: time.Minute},
+	}
+	if change != nil {
+		change(&d)
 	}
 	e.sup = supervisor.New(d)
 	api = New(e.sup, z, &fakeUI{})
@@ -174,20 +190,36 @@ func (e *env) waitPhase(p string) supervisor.Status {
 // roles give forbidden, phases give unavailable{phase}.
 func TestPermissionTable(t *testing.T) {
 	want := map[string][2]string{ // method -> roles, phases (joined)
-		"status.get":        {"ui,activate", "all"},
-		"zone.get":          {"ui", "all"},
-		"ui.show":           {"activate", "all"},
-		"ui.ready":          {"ui", "all"},
-		"ui.status":         {"ui", "all"},
-		"consent.grant":     {"ui", "consent_needed"},
-		"settings.get":      {"ui", "all but starting,standby"},
-		"apps.describe":     {"ui", "recording,paused"},
-		"settings.update":   {"ui", "consent_needed,recording,paused,config_error"},
-		"day.read":          {"ui", "recording,paused,source_retry,source_error"},
-		"days.read":         {"ui", "recording,paused,source_retry,source_error"},
-		"capture.setPaused": {"ui", "recording,paused"},
-		"notice.dismiss":    {"ui", "all but starting,standby,stopping"},
-		"phase.retry":       {"ui", "source_error,storage_error,recovery_needed,config_error"},
+		"status.get":         {"ui,activate", "all"},
+		"zone.get":           {"ui", "all"},
+		"ui.show":            {"activate", "all"},
+		"ui.ready":           {"ui", "all"},
+		"ui.status":          {"ui", "all"},
+		"consent.grant":      {"ui", "consent_needed"},
+		"settings.get":       {"ui", "all but starting,standby"},
+		"apps.describe":      {"ui", "recording,paused"},
+		"settings.update":    {"ui", "consent_needed,recording,paused,config_error"},
+		"day.read":           {"ui", "recording,paused,source_retry,source_error"},
+		"days.read":          {"ui", "recording,paused,source_retry,source_error"},
+		"names.read":         {"ui", "recording,paused,source_retry,source_error"},
+		"names.update":       {"ui", "recording,paused"},
+		"suggestions.read":   {"ui", "recording,paused,source_retry,source_error"},
+		"corrections.read":   {"ui", "recording,paused,source_retry,source_error"},
+		"corrections.update": {"ui", "recording,paused"},
+		"websites.get":       {"ui", "consent_needed,opening,recording,paused,reconfiguring,source_retry,source_error,storage_error,recovery_needed,config_error"},
+		"websites.icons":     {"ui", "consent_needed,opening,recording,paused,reconfiguring,source_retry,source_error,storage_error,recovery_needed,config_error"},
+		"websites.update":    {"ui", "consent_needed,recording,paused,source_retry,source_error"},
+		"language.set":       {"ui", "consent_needed,recording,paused,source_retry,source_error,config_error"},
+		"capture.setPaused":  {"ui", "recording,paused"},
+		"ui.leaving":         {"ui", "all"},
+		"notice.dismiss":     {"ui", "all but starting,standby,stopping"},
+		"phase.retry":        {"ui", "source_error,storage_error,recovery_needed,config_error"},
+		"data.status":        {"ui", "all"},
+		"data.backup":        {"ui", "recording,paused,source_retry,source_error"},
+		"data.export":        {"ui", "recording,paused,source_retry,source_error"},
+		"data.inspect":       {"ui", "consent_needed,recovery_needed,storage_error,recording,paused,source_retry,source_error"},
+		"data.restore":       {"ui", "consent_needed,recovery_needed,storage_error,recording,paused,source_retry,source_error"},
+		"data.discard":       {"ui", "all"},
 	}
 	if len(want) != len(Table) {
 		t.Fatal("table size")
@@ -240,7 +272,8 @@ func TestPermissionTable(t *testing.T) {
 					t.Errorf("%s %s: %v", phase, m, err)
 				}
 			default:
-				if err != nil && err.Code != ipc.CodeBadRequest {
+				// This system has no link to an extension; websites_test.go has one.
+				if err != nil && err.Code != ipc.CodeBadRequest && !(strings.HasPrefix(m, "websites.") && err.Code == ipc.CodeIncompatible) {
 					t.Errorf("%s %s with empty params: %v", phase, m, err)
 				}
 			}

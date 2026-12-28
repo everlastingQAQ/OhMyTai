@@ -3,7 +3,7 @@
 // under an open page.
 import { noOverflow } from '../lab.mjs';
 import { free, held, host, move, reads } from './host.mjs';
-import { assert, at, check, files, focusKey, origin, page, press, says, settled, shot, text, view } from './lab.mjs';
+import { assert, at, check, files, focusKey, origin, page, press, says, settled, shot, text, unfold, view } from './lab.mjs';
 
 const calls = (p) => p.evaluate(() => ({ ...z.calls }));
 /** "用了多久" of these hours, null for one without any. */
@@ -19,7 +19,7 @@ for (const [width, extra] of [[1280, {}], [420, {}], [360, still], [320, still]]
   for (const tz of ['Asia/Shanghai', 'America/Los_Angeles']) {
     const p = await host('v2', { wall: '2026-11-01T20:00:00' }, { width, tz, ...extra }), v = await view(p);
     // Half past midnight in summer time to half past three in winter time are four hours; one o'clock comes twice and holds two of them.
-    assert.deepEqual([v.name, v.head, v.here, hours(v, 0, 1, 2, 3, 9), v.rules, v.line], ['今天11月1日周日', '4小时20分', '20点', ['30分钟', '2小时', '1小时', '30分钟', '20分钟'], ['30分', '60分', '90分', '120分'], ['09:00learn.example20分', '00:30InkbirdLab4小时']]);
+    assert.deepEqual([v.name, v.head, v.here, hours(v, 0, 1, 2, 3, 9), v.rules, v.line], ['今天11月1日周日', '4小时20分', '20点', ['30分钟', '2小时', '1小时', '30分钟', '20分钟'], ['30分', '60分', '90分', '120分'], ['09:00BlueOrbit20分', '00:30InkbirdLab4小时']]);
     await noOverflow(p);
     const home = await everything(p);
     if (tz === 'Asia/Shanghai') await shot(p, `v2-day-${width}.png`);
@@ -184,10 +184,13 @@ for (const width of [320, 360, 1280]) check(`midnight that comes twice: every se
 check('which app or site a time belongs to is up to the keys of the day', async () => {
   const p = await host('v2', { zone: 'Asia/Shanghai', wall: '2026-12-06T20:00:00', first: '2026-12-01', go: { '2026-12-05': 'v2/examples/filtered-sites-2026-12-05.json', '2026-12-06': 'v2/variants/www-app/www-2026-12-06.json', '2026-12-04': 'v2/variants/learn-app/www-2026-12-06.json' } });
   // One of two sites stays with the browser, and it is another one each time.
-  assert.deepEqual((await view(p)).rows, ['BlueOrbit20分', 'learn.example10分']);
+  const inside = () => view(p).then((v) => [v.rows, v.sites.map((x) => x.replace(/^[A-Z](?=[a-z])/, ''))]);
+  await unfold(p, 'Blue Orbit');
+  assert.deepEqual(await inside(), [['BlueOrbit30分'], ['learn.example10分', '其他20分']]);
   await p.evaluate(() => { z.data['2026-12-06'] = z.data['2026-12-04']; start(); });
   await settled(p);
-  assert.deepEqual((await view(p)).rows, ['www.learn.example20分', 'BlueOrbit10分']);
+  await unfold(p, 'Blue Orbit');
+  assert.deepEqual(await inside(), [['BlueOrbit30分'], ['www.learn.example20分', '其他10分']]);
   // Three apps of ten minutes, whose names only differ in how their letters are written.
   await p.evaluate(() => {
     const x = z.data['2026-12-05'];
@@ -208,7 +211,9 @@ check('files of both versions side by side; &v=2 takes neither a V1 file nor a m
   const p = await page(1280), week = files('v2/week', '2026-12-08T12:00', '&first=2026-11-30'), day = async (d, more = '') => { await p.goto('about:blank'); await p.goto(`${week}${more}${d ? `#/day/${d}` : ''}`); await settled(p); return says(p, 'head', 'rows'); };
   assert.deepEqual(await day(), ['30分', ['InkbirdLab30分']]);
   assert.equal((await day('2026-12-07'))[0], '5分');
-  assert.deepEqual((await day('2026-12-06'))[1].map((r) => r.replace(/\d.*/, '')), ['www.learn.example', 'learn.example']);
+  assert.deepEqual((await day('2026-12-06'))[1].map((r) => r.replace(/\d.*/, '')), ['BlueOrbit']);
+  await unfold(p, 'Blue Orbit');
+  assert.deepEqual((await view(p)).sites.map((r) => r.replace(/^[A-Z](?=[a-z])/, '').replace(/(\d|—).*/, '')), ['www.learn.example', 'learn.example', '其他']);
   assert.match((await day('2026-12-01'))[0], /^\d/, 'a V1 file is read as before');
   assert.equal((await day('2026-11-30'))[0], '没有记录');
   assert.deepEqual(await day('', '&v=2'), ['30分', ['InkbirdLab30分']]);

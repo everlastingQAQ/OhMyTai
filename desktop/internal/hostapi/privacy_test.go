@@ -43,12 +43,14 @@ var wireFields = strings.Fields(`
  t magic proto min max build role client epoch caps limits maxFrame maxInflight
  id m p deadlineMs ok r e code retry seq n reason action
  statusRev settingsRev phase stop captureRev paused consent apps tray ipc read settings zone sites
- ui write seenLost seenUnconfirmed firstDate lastExit lastLost lastUnconfirmed unclean settled storeGen autostartState
+ ui write seenLost seenUnconfirmed firstDate lastExit lastLost lastUnconfirmed unclean settled storeGen namesRev corrections correctionsRev autostartState
  webview2 enabled available state class skipped lost unconfirmed pending committed full near delayed
  zoneRev dataRev date dates day runs start end validFrom validUntil
  from to days targets categories uses keys cacheOnly
  version rev autostart domains granted textVersion exe name category policy source mode colour
- patch reconfiguring baseRev saved
+ patch reconfiguring baseRev saved for resumes overdue
+ ask click icon bar l t r b keyboard downAt
+ language languageChoice
  Version Snapshot Unified Targets Keys Zone Apps
  Date TotalSeconds HourlySeconds CategorySeconds Timeline Ranking AppsRanking Details
  Start End App Domain Category Kind Name Seconds Reason Offset
@@ -196,7 +198,10 @@ func TestSyntheticWirePrivacy(t *testing.T) {
 	if !bytes.Contains(b, []byte("Editor")) {
 		t.Fatal("no recorded use in the sums")
 	}
-	call(ui, "capture.setPaused", map[string]any{"paused": true, "baseRev": e.sup.Status().CaptureRev})
+	call(ui, "capture.setPaused", map[string]any{"paused": true, "baseRev": e.sup.Status().CaptureRev, "for": "1h"})
+	if e.sup.Status().Resumes == "" {
+		t.Fatal("no end of the pause")
+	}
 	if _, err := ui.Call(ctx, "phase.retry", map[string]any{"statusRev": 1}); err == nil || err.Code != ipc.CodeUnavailable {
 		t.Fatal(err)
 	}
@@ -205,8 +210,10 @@ func TestSyntheticWirePrivacy(t *testing.T) {
 	}
 	e.api.OnZone()
 	waitFor("zone.changed")
-	e.api.Focus()
+	e.api.Focus(1)
 	waitFor("ui.focus")
+	e.api.Panel(json.RawMessage(`{"ask":2,"click":{"icon":{"l":1,"t":2,"r":3,"b":4},"bar":{"l":0,"t":0,"r":0,"b":0},"keyboard":false,"downAt":5}}`))
+	waitFor("ui.panel")
 	e.api.each(func(c *ipc.ServerConn) { c.PushResync() })
 	waitFor("resync")
 	e.api.Exiting()
@@ -217,7 +224,7 @@ func TestSyntheticWirePrivacy(t *testing.T) {
 	frames, events := map[string]int{}, map[string]int{}
 	uiTap.inspect(t, frames, events)
 	ctlTap.inspect(t, frames, events)
-	if frames["req"] != frames["res"] || frames["req"] != 15 || frames["welcome"] != 2 || frames["hello"] != 2 || len(events) != 6 {
+	if frames["req"] != frames["res"] || frames["req"] != 15 || frames["welcome"] != 2 || frames["hello"] != 2 || len(events) != 7 {
 		t.Fatal(frames, events)
 	}
 	t.Logf("synthetic UI + activation, frames=%v events=%v, wire-field allowlist passed", frames, events)

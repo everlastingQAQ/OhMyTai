@@ -228,7 +228,7 @@ func (s endingSource) Run(ctx context.Context, _ observe.Sink) error {
 }
 
 // At shutdown the collector's window can hear about it before the tray's.
-// That is not a failure, which would warn and pause at the next start.
+// That is not a failure, which would warn at the next start.
 func TestShutdownSeenBySourceFirst(t *testing.T) {
 	r := newRig(t, "", nil)
 	writeSettings(t, r.dir, false)

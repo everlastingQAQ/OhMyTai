@@ -69,6 +69,8 @@ func launch(t *testing.T, dir string, fromUser bool, edits ...func(*Options, *wo
 		WebView2: func() bool { return true },
 		Ready:    func(h *Host) { w.host <- h },
 		Timings:  fastTimings(),
+		// Not the language of the machine the tests run on.
+		SystemLanguage: func() string { return "zh-CN" },
 	}
 	for _, edit := range edits {
 		edit(&o, w)
@@ -252,7 +254,7 @@ func TestComposedStandby(t *testing.T) {
 	if err := paths.Ensure(paths.In(dir), ""); err != nil {
 		t.Fatal(err)
 	}
-	// A synthetic, clean prior run. Missing exit evidence forces pause.
+	// A synthetic, clean prior run. Missing exit evidence counts as unproven.
 	if err := (settings.State{Dir: paths.In(dir).State}).WriteLastExit(settings.LastExit{Reason: "ok", At: s.Consent.At}); err != nil {
 		t.Fatal(err)
 	}

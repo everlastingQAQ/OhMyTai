@@ -1,0 +1,47 @@
+/* Correcting recorded time: the rows of 时间轴 with their menu, the part of a
+   row between two ends, and a day's list of changes. */
+
+/* The dots stand at the end of the row, which keeps its place. */
+.line li.editable { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; margin-right: -10px; }
+.line li.editable > .it { width: auto; margin-right: 0; }
+.line li.editable > .dots { color: var(--ink-2); }
+.line li.editable:is(:hover, :focus-within) > .dots { color: var(--ink); }
+.it.changed { grid-template-columns: 44px 26px minmax(0, 1fr) max-content auto; }
+.it .edited { margin: 0; color: color-mix(in oklab, var(--mark), var(--ink) 55%); }
+.line .edits { margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+
+/* A part of a row. */
+.part-edit { grid-column: 1 / -1; margin: 4px 10px 10px 0; padding: 10px 12px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line); scroll-margin-block: 12px; }
+.part-edit p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.part-edit p b { font-weight: 600; }
+.part-edit .acts { margin-top: 6px; gap: 8px; }
+.part-edit .acts .bare { margin-left: auto; }
+/* The first end is drawn before its moment and the second after it: however close, both can be taken. */
+.rail { position: relative; height: 34px; margin: 4px 16px; touch-action: none; cursor: pointer; }
+.rail::before { content: ""; position: absolute; top: 15px; left: -16px; right: -16px; height: 4px; border-radius: 2px; background: var(--line); }
+.rail .chosen { position: absolute; top: 15px; height: 4px; left: calc(var(--from) * 100%); right: calc((1 - var(--to)) * 100%); background: var(--main); }
+.rail .end { position: absolute; top: 5px; width: 16px; height: 24px; background: var(--main); cursor: ew-resize; }
+.rail .end[data-end=from] { left: calc(var(--from) * 100% - 16px); border-radius: 8px 2px 2px 8px; }
+.rail .end[data-end=to] { left: calc(var(--to) * 100%); border-radius: 2px 8px 8px 2px; }
+.rail .end:focus-visible { border-radius: 4px; outline-offset: 3px; }
+
+/* Another app: a row is pressed. */
+.take button.app { display: flex; align-items: center; width: 100%; gap: 12px; min-height: 48px; margin: 0 -10px; padding: 0 10px; border-radius: 10px; text-align: left; }
+.take button.app:hover { background: color-mix(in oklab, var(--main) 7%, transparent); }
+.take .app .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A day's changes. */
+.changed.ask { max-height: calc(100vh - 32px); }
+.changes { max-height: min(360px, calc(100vh - 220px)); overflow: hidden auto; margin-top: 10px; }
+.changes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 6px 0; }
+.changes .when { grid-column: 1; font-variant-numeric: tabular-nums; }
+.changes .when small { margin-left: 8px; font-size: 13px; color: var(--ink-2); }
+.changes .what { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ink-2); }
+.changes .btn { grid-column: 2; grid-row: 1 / span 2; }
+.changed .said { min-height: 21px; margin-top: 6px; }
+
+@media (forced-colors: active) {
+  .rail::before, .rail .chosen, .rail .end { forced-color-adjust: none; background: CanvasText; }
+  .rail .chosen, .rail .end { background: Highlight; }
+  .part-edit { border: 1px solid; }
+}

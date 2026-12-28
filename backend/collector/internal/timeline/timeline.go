@@ -120,11 +120,15 @@ func (c *Clock) closeSeconds(p Point, sec int64, linked bool) []Span {
 func (c *Clock) between(p Point) (Candidate, bool) {
 	a := c.last
 	if c.reset || p.Changed || c.open.stopped() || a.blocked() || p.blocked() ||
-		a.App != p.App || a.Domain != p.Domain || a.Browser != p.Browser || a.Mode != p.Mode ||
+		a.App != p.App || a.Browser != p.Browser || a.Mode != p.Mode ||
 		a.Video != p.Video || !stableInput(a, p) {
 		return Candidate{}, false
 	}
-	v := Candidate{App: a.App, Domain: a.Domain}
+	v := Candidate{App: a.App}
+	// Over a change of site the second is the app's, of no site.
+	if a.Domain == p.Domain {
+		v.Domain = a.Domain
+	}
 	switch {
 	case a.Video:
 		v.State = Video

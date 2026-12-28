@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "OhMyTai 网站",
+  "version": "1.1.0",
+  "description": "只把当前网页的域名和网站图标告诉这台电脑上的 OhMyTai，不联网。",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsl2JVrdL92wBI3O2BqcOo8MM3b0iYPv9NVGh4lRxZhNxysYHxz59pvqivFL2LTGTcj+Jwhx9Q7q1wxwiRh2Zu8ZgLA2sAs0hNN36TOsgsbNuTD9vPwJfQngqzqJS9rMK1ZcsBLxJUVWIVYZqpmIogwNndwqbfosjOZD2HpvumqkMWvMCDE96f2fD7KQaTMxbZuo42Oc+ZfhaYnPC5bhU3NJHbuj5Prpvy+n2MMTX0joWiL5h2KgBsL4NluHhFuYtl/4FKvbq0h6vNWnuTjrE5lCfa6xVITB+z2nLxS5MZJWMOOBgxnd3jdB0J+QlJyWiX7UafHxcy3dKYtFEiZtfdwIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": ["nativeMessaging", "tabs", "favicon"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "icons": { "48": "icon48.png", "128": "icon128.png" }
+}

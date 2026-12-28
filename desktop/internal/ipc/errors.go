@@ -31,7 +31,11 @@ func (e *Error) safe() bool {
 		}
 	case CodeConflict:
 		if len(e.Extra) == 1 {
-			return revision(e.Extra["statusRev"]) || revision(e.Extra["rev"])
+			return revision(e.Extra["statusRev"]) || revision(e.Extra["rev"]) || revision(e.Extra["correctionsRev"])
+		}
+		// A change of names says which of its two revisions it was made against.
+		if _, ok := e.Extra["namesRev"]; ok {
+			return len(e.Extra) == 2 && revision(e.Extra["rev"]) && revision(e.Extra["namesRev"])
 		}
 		_, ok := e.Extra["paused"].(bool)
 		return len(e.Extra) == 2 && ok && revision(e.Extra["captureRev"])

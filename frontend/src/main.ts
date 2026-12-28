@@ -15,8 +15,10 @@
 //                          &now is then read in that zone, not the viewer's.
 //   &look=<style>          when it is light and in which colours (ui/light.ts),
 //                          for example night.222-100.350-80
+//   &lang=en               the English interface
 // The desktop has its own entry (desktop/main.ts).
 
+import { setLanguage } from './i18n/lang.ts';
 import { startPage } from './page.ts';
 import { demoSource } from './demo/synthetic.ts';
 import { demoSourceV2, knownZone, zoneTime } from './demo/v2.ts';
@@ -51,6 +53,9 @@ if (q.has('demo')) {
   }
 }
 
+setLanguage(q.get('lang'));
+// The page's own title is written in Chinese.
+if (q.get('lang') === 'en') document.title = 'OhMyTai · Today';
 const root = document.getElementById('root')!;
 scrollByKeys(root);
 goByKeys();

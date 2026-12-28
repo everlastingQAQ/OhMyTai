@@ -1,0 +1,285 @@
+# Common Windows programs, by executable name in lower case.
+# category<TAB>executable<TAB>what supports the name. Categories are the five
+# every installation begins with. "scoop <bucket>/<manifest>" is a public
+# Scoop manifest that lists the file among its shortcuts or commands: extras,
+# main, versions, nonportable (ScoopInstaller), games (Calinou), dorado
+# (chawyehsu), lemon (hoilc), zapps (kkzzhizhou), echo (echoiron), extras-cn
+# (Scoopforge), tomato (zhoujin7). Read on 2026-12-25.
+#
+# The name is that of the program whose window is in front. Where what is
+# listed only starts another one, the source is what names that one.
+#
+# Left out on purpose: names more than one program uses (launcher, main, app),
+# browsers, programs appid/labels.go names, and what nothing above supports.
+
+# Development
+Work	clion64.exe	scoop extras/clion
+Work	rider64.exe	scoop extras/rider
+Work	datagrip64.exe	scoop extras/datagrip
+Work	phpstorm64.exe	scoop extras/phpstorm
+Work	rubymine64.exe	scoop extras/rubymine
+Work	dataspell64.exe	scoop extras/dataspell
+Work	rustrover64.exe	scoop extras/rustrover
+Work	studio64.exe	scoop extras/android-studio
+Work	eclipse.exe	scoop extras/eclipse-android
+Work	netbeans64.exe	scoop extras/netbeans
+Work	codeblocks.exe	scoop extras/codeblocks
+Work	微信开发者工具.exe	scoop dorado/wechatdevtools
+Work	cursor.exe	scoop extras/cursor
+Work	windsurf.exe	scoop extras/windsurf
+Work	trae.exe	scoop extras/trae
+Work	sublime_text.exe	scoop extras/sublime-text
+Work	atom.exe	scoop extras/atom
+Work	hbuilder.exe	scoop tomato/HBuilder
+Work	hbuilderx.exe	scoop echo/hbuilderx
+Work	githubdesktop.exe	scoop extras/github
+Work	gitkraken.exe	scoop extras/gitkraken
+Work	sourcetree.exe	scoop extras/sourcetree
+Work	git-gui.exe	scoop main/git
+Work	smartgit.exe	scoop extras/smartgit
+Work	postman.exe	scoop extras/postman
+Work	insomnia.exe	scoop extras/insomnia
+Work	apifox.exe	scoop extras/apifox
+Work	apipost.exe	scoop tomato/apipost
+Work	dbeaver.exe	scoop extras/dbeaver
+Work	heidisql.exe	scoop extras/heidisql
+Work	navicat.exe	scoop zapps/NavicatPremium
+Work	pgadmin4.exe	scoop versions/postgresql10
+Work	ssms.exe	scoop nonportable/sql-server-management-studio-np
+Work	azuredatastudio.exe	scoop extras/azuredatastudio
+Work	mongodbcompass.exe	scoop extras/mongodb-compass
+Work	wireshark.exe	scoop extras/wireshark
+Work	fiddler.exe	scoop extras/fiddler
+Work	charles.exe	scoop dorado/charles
+Work	mobaxterm.exe	scoop extras/mobaxterm
+Work	putty.exe	scoop extras/fysty
+Work	winscp.exe	scoop extras/winscp
+Work	filezilla.exe	scoop extras/filezilla
+Work	xshell.exe	scoop zapps/Xshell
+Work	xftp.exe	scoop zapps/Xftp
+Work	securecrt.exe	scoop zapps/SecureCRT
+Work	termius.exe	scoop extras/termius
+Work	tabby.exe	scoop extras/tabby
+Work	electerm.exe	scoop extras/electerm
+Work	alacritty.exe	scoop extras/alacritty
+Work	wezterm-gui.exe	scoop extras/wezterm
+Work	mintty.exe	scoop main/cygwin; also what git-bash.exe runs (github git-for-windows/MINGW-packages mingw-w64-git/git-bash.rc)
+Work	pwsh.exe	scoop main/pwsh
+Work	arduino.exe	scoop versions/arduino18
+Work	rstudio.exe	scoop extras/rstudio
+Work	godot.exe	scoop extras/godot
+Work	kicad.exe	scoop extras/kicad
+Work	lceda.exe	scoop extras-cn/lceda
+Work	lceda-pro.exe	scoop dorado/lceda-pro
+Work	notepad3.exe	scoop extras/notepad3
+
+# Office and diagrams
+Work	soffice.exe	scoop extras/libreoffice
+Work	swriter.exe	scoop extras/libreoffice
+Work	scalc.exe	scoop extras/libreoffice
+Work	simpress.exe	scoop extras/libreoffice
+Work	wpsoffice.exe	scoop extras/wpsoffice
+Work	msaccess.exe	support.microsoft.com Command-line switches for Microsoft Office products
+Work	visio.exe	lolbas-project.github.io OtherMSBinaries/Visio
+Work	edrawmax.exe	scoop extras-cn/edrawmax
+Work	draw.io.exe	scoop extras/draw.io
+Work	axurerp.exe	scoop dorado/axure
+
+# Design, pictures, video and sound being made
+Work	illustrator.exe	scoop zapps/AdobeIllustrator
+Work	indesign.exe	helpx.adobe.com Resolving process conflicts
+Work	lightroom.exe	helpx.adobe.com Resolving process conflicts
+Work	inkscape.exe	scoop extras/inkscape
+Work	krita.exe	scoop extras/krita
+Work	gimp-3.2.exe	scoop extras/gimp
+Work	xiuxiu.exe	scoop echo/xiuxiu
+Work	afterfx.exe	helpx.adobe.com/after-effects/using/scripts.html
+Work	adobe premiere pro.exe	helpx.adobe.com Resolving process conflicts
+Work	jianyingpro.exe	scoop dorado/jianyingpro
+Work	capcut.exe	scoop dorado/capcut
+Work	shotcut.exe	scoop extras/shotcut
+Work	kdenlive.exe	scoop extras/kdenlive
+Work	audacity.exe	scoop versions/audacity2.4.2
+Work	reaper.exe	scoop extras/reaper
+Work	lmms.exe	scoop extras/lmms
+
+# 3D and engineering
+Work	acad.exe	help.autodesk.com AutoCAD-Core, Command Line Switch Reference
+Work	3dsmax.exe	help.autodesk.com 3DSMax-Basics, Command-Line Options
+Work	maya.exe	help.autodesk.com Maya, Start Maya from the command line
+Work	rhino.exe	docs.mcneel.com/rhino/8 Starting Rhino
+Work	sldworks.exe	help.solidworks.com API, ISldWorks.GetExecutablePath
+Work	blender.exe	scoop extras-cn/blender-cn
+Work	freecad.exe	scoop extras/freecad
+Work	openscad.exe	scoop versions/openscad-dev
+Work	bambu-studio.exe	scoop extras/bambu-studio
+Work	orca-slicer.exe	scoop extras/orcaslicer
+Work	prusa-slicer.exe	scoop extras/prusaslicer
+Work	ultimaker-cura.exe	scoop extras/cura
+
+# Notes and mind maps
+Study	notion.exe	scoop extras/notion
+Study	logseq.exe	scoop extras/logseq
+Study	joplin.exe	scoop extras/joplin
+Study	typora.exe	scoop extras/typora
+Study	marktext.exe	scoop extras/marktext
+Study	zettlr.exe	scoop extras/zettlr
+Study	siyuan.exe	scoop extras/siyuan-note
+Study	simplenote.exe	scoop extras/simplenote
+Study	evernote.exe	scoop ScoopBucket/evernote
+Study	幕布.exe	scoop dorado/mubu
+Study	flowus.exe	scoop dorado/flowus
+Study	语雀.exe	scoop dorado/yuque
+Study	xmind.exe	scoop extras/xmind
+Study	freeplane.exe	scoop extras/freeplane
+
+# Reading, papers, dictionaries, courses
+Study	calibre.exe	scoop extras/calibre-normal
+Study	ebook-viewer.exe	scoop extras/calibre
+Study	readest.exe	scoop extras/readest
+Study	sumatrapdf.exe	scoop extras/sumatrapdf
+Study	foxitpdfreader.exe	scoop extras/foxit-pdf-reader
+Study	pdfgear.exe	scoop extras/pdfgear
+Study	cajvieweru.exe	scoop extras-cn/cajviewer
+Study	eudic.exe	scoop lemon/eudic
+Study	goldendict.exe	scoop extras/goldendict
+Study	mendeley reference manager.exe	scoop extras/mendeley
+Study	jabref.exe	scoop extras/jabref
+Study	texstudio.exe	scoop extras/texstudio
+Study	texworks.exe	scoop dorado/texlive-full
+Study	texmaker.exe	scoop extras/texmaker
+Study	lyx.exe	scoop dorado/lyx
+Study	geogebra.exe	scoop extras/geogebra
+Study	stellarium.exe	scoop extras/stellarium
+Study	txedu.exe	scoop lemon/txedu
+
+# Chat and meetings
+Communication	wxwork.exe	scoop extras/wecom
+Communication	lark.exe	scoop extras/lark
+Communication	kook.exe	scoop dorado/kook
+Communication	signal.exe	scoop extras/signal
+Communication	ciscocollabhost.exe	scoop extras/webex
+Communication	mattermost.exe	scoop extras/mattermost
+Communication	rocket.chat.exe	scoop extras/rocketchat-client
+Communication	wemeetapp.exe	scoop echo/tencentmeeting
+Communication	qidian.exe	scoop zapps/QiDian
+
+# Mail
+Communication	thunderbird.exe	scoop extras/thunderbird
+Communication	foxmail.exe	scoop extras/foxmail
+Communication	mailmaster.exe	scoop zapps/mailmaster
+
+# Video
+Entertainment	potplayermini64.exe	scoop extras/potplayer
+Entertainment	potplayermini.exe	scoop extras/potplayer
+Entertainment	potplayer64.exe	scoop extras/potplayer
+Entertainment	potplayer.exe	scoop extras/potplayer
+Entertainment	mpv.exe	scoop extras/mpv
+Entertainment	mpc-hc64.exe	scoop extras/mpc-hc
+Entertainment	mpc-hc.exe	scoop extras/mpc-hc
+Entertainment	mpc-be64.exe	scoop extras/mpc-be
+Entertainment	smplayer.exe	scoop extras/smplayer
+Entertainment	kodi.exe	scoop extras/kodi
+Entertainment	plex.exe	scoop extras/plex-desktop
+Entertainment	jellyfinmediaplayer.exe	scoop extras/jellyfin-media-player
+Entertainment	stremio.exe	scoop extras/stremio
+Entertainment	哔哩哔哩.exe	scoop dorado/bilibili
+Entertainment	dandanplay.exe	scoop dorado/dandanplay
+Entertainment	iqiyiclient.exe	scoop echo/iqiyi
+Entertainment	qqlive.exe	scoop echo/qqlive
+Entertainment	douyin.exe	scoop lemon/douyin
+
+# Music
+Entertainment	foobar2000.exe	scoop extras/foobar2000
+Entertainment	aimp.exe	scoop extras/aimp
+Entertainment	musicbee.exe	scoop extras/musicbee
+Entertainment	lx-music-desktop.exe	scoop dorado/lxmusic
+Entertainment	listen1.exe	scoop extras/listen1desktop
+Entertainment	yesplaymusic.exe	scoop extras/yesplaymusic
+Entertainment	tidal.exe	scoop extras/tidal
+
+# Games and launchers
+Entertainment	galaxyclient.exe	scoop games/goggalaxy
+Entertainment	ubisoftconnect.exe	scoop versions/ubisoftconnect
+Entertainment	uplay.exe	scoop versions/uplay
+Entertainment	battle.net.exe	scoop games/battlenet (the running process; its shortcut starts it)
+Entertainment	wegame.exe	scoop extras-cn/wegame
+Entertainment	minecraft.exe	scoop games/minecraft
+Entertainment	hmcl.exe	scoop games/hmcl
+Entertainment	multimc.exe	scoop dorado/multimc
+Entertainment	prismlauncher.exe	scoop versions/prismlauncher-git
+Entertainment	playnite.desktopapp.exe	scoop extras/playnite
+Entertainment	itch.exe	scoop games/itch
+Entertainment	retroarch.exe	scoop extras/retroarch
+Entertainment	pcsx2-qt.exe	scoop games/pcsx2
+Entertainment	ppssppwindows64.exe	scoop games/ppsspp
+Entertainment	ryujinx.exe	scoop games/ryujinx
+Entertainment	rpcs3.exe	scoop games/rpcs3
+Entertainment	dnplayer.exe	scoop extras/ldplayer
+
+# Files, archives, downloads, cloud disks
+Other	7zfm.exe	scoop main/7zip
+Other	winrar.exe	scoop extras/winrar
+Other	bandizip.exe	scoop versions/bandizip6
+Other	everything.exe	scoop extras/everything
+Other	totalcmd.exe	scoop extras/totalcommander
+Other	totalcmd64.exe	scoop extras/totalcommander
+Other	doublecmd.exe	scoop extras/doublecmd
+Other	explorer++.exe	scoop extras/explorerplusplus
+Other	wiztree.exe	scoop extras/wiztree
+Other	wiztree64.exe	scoop extras/wiztree
+Other	windirstat.exe	scoop extras/windirstat
+Other	spacesniffer.exe	scoop extras/spacesniffer
+Other	treesizefree.exe	scoop extras/treesize-free
+Other	thunder.exe	scoop zapps/Thunder
+Other	idman.exe	scoop echo/idm
+Other	motrix.exe	scoop extras/motrix
+Other	qbittorrent.exe	scoop extras/qbittorrent
+Other	transmission-qt.exe	scoop extras/transmission
+Other	fdm.exe	scoop extras/freedownloadmanager
+Other	baidunetdisk.exe	scoop zapps/BaiduNetdisk
+Other	adrive.exe	scoop dorado/aliyundrive
+Other	quarkclouddrive.exe	scoop extras-cn/quarkclouddrive
+
+# Picture viewers and screen capture
+Other	fsviewer.exe	scoop extras/fsviewer
+Other	honeyview.exe	scoop extras/honeyview
+Other	imageglass.exe	scoop extras/imageglass
+Other	xnview.exe	scoop extras/xnview
+Other	xnviewmp.exe	scoop extras/xnviewmp
+Other	i_view64.exe	scoop extras/irfanview
+Other	snipaste.exe	scoop extras/snipaste
+Other	sharex.exe	scoop extras/sharex
+Other	pixpin.exe	scoop dorado/pixpin
+
+# Remote desktop
+Other	todesk.exe	scoop dorado/todesk
+Other	sunloginclient.exe	scoop zapps/SunloginClient
+Other	anydesk.exe	scoop extras/anydesk
+Other	teamviewer.exe	scoop extras/teamviewer
+Other	rustdesk.exe	scoop extras/rustdesk
+
+# System tools
+Other	bcuninstaller.exe	scoop extras/bulk-crap-uninstaller
+Other	cpuz_x64.exe	scoop extras/cpu-z
+Other	gpu-z.exe	scoop extras/gpu-z
+Other	aida64.exe	scoop extras/aida64business
+Other	hwinfo64.exe	scoop extras/hwinfo
+Other	diskinfo64.exe	scoop extras/crystaldiskinfo
+Other	diskmark64.exe	scoop extras/crystaldiskmark
+Other	rufus.exe	scoop extras/rufus
+Other	ventoy2disk.exe	scoop extras/ventoy
+Other	powertoys.exe	scoop extras/powertoys
+Other	quicklook.exe	scoop extras/quicklook
+Other	utools.exe	scoop dorado/utools
+Other	listary.exe	scoop extras/listary
+Other	wox.exe	scoop extras/wox
+Other	flow.launcher.exe	scoop extras/flow-launcher
+Other	ditto.exe	scoop extras/ditto
+Other	trafficmonitor.exe	scoop extras/trafficmonitor
+Other	translucenttb.exe	scoop extras/translucenttb
+Other	rainmeter.exe	scoop extras/rainmeter
+Other	msiafterburner.exe	scoop extras/msiafterburner
+Other	keepass.exe	scoop extras/keepass
+Other	keepassxc.exe	scoop extras/keepassxc
+Other	bitwarden.exe	scoop extras/bitwarden

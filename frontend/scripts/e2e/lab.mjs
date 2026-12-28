@@ -52,8 +52,8 @@ export const atScroll = (p, want) => p.waitForFunction((y) => Math.abs(document.
 export const mins = (s) => Number(/(\d+)\s*小时/.exec(s)?.[1] ?? 0) * 60 + Number(/(\d+)\s*分/.exec(s)?.[1] ?? 0);
 export const sum = (xs) => xs.reduce((a, x) => a + mins(x), 0);
 
-/** What a page says: texts without spaces and without the letters that stand for pictures. */
-export const view = (p) => p.evaluate(() => {
+/** What a page says: texts without spaces and without the letters that stand for pictures. A total on its way is waited for. */
+export const view = async (p) => (await p.waitForFunction(() => !document.querySelector('h1 [data-counting]')), p.evaluate(() => {
   const t = (e) => {
     if (!e) return null;
     const c = e.cloneNode(true);
@@ -62,25 +62,33 @@ export const view = (p) => p.evaluate(() => {
   };
   const one = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)], squares = all('.cells .sq');
   const tip = (e) => (e?.dataset.tip ?? '').split('\n').map((l) => l.split('\t').map((x) => x.replace(/\s/g, '')).join(' ')).join('，');
-  const from = parseInt(one('.when .scale')?.textContent ?? '0', 10), clock = (x) => { const m = Math.round((from + (x / 100) * (24 - from)) * 60); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  // A day's hill tells its stretches when pointed at; an hour of the average day, its averages by kind and by day of the week.
+  const stretches = (li) => (li.dataset.tip ?? '').split('\n').slice(1).flatMap((l) => l.split('\t')).map((x) => x.replace('–', '-'));
+  const averages = all('.usual .hits i').flatMap((x, hour) => x.dataset.tip.split('\n').slice(1).map((l) => l.split('\t')).map(([day, said]) => [`${day}${hour}点到${hour + 1}点`, said.replace(/\s/g, '')]));
   return {
     page: one('#app')?.className ?? null, hash: location.hash, entries: navigation.entries().length, self: t(one('.self strong')),
-    by: t(one('.date .seg [aria-pressed=true]')), name: t(one('.which')), head: t(one('h1 strong')), delta: t(one('.delta')),
+    by: t(one('.date .seg [aria-pressed=true]')), name: t(one('.which')), now: one('.which.current') !== null, head: t(one('h1 strong')), delta: t(one('.delta')),
     bars: all('.bars li').map((li) => (li.querySelector('.bar') ? tip(li.querySelector('.bar')) : '-')), heights: all('.bars li').map((li) => li.querySelector('.fill')?.offsetHeight ?? 0),
     ticks: all('.bars .tick').map(t), rules: all('.rule').map(t), here: t(one('.tick.this')), orb: one('.now') !== null,
     cats: all('.tabs button').map(t), cat: one('.tabs [aria-pressed=true]')?.dataset.cat ?? null, hour: t(one('.only')),
-    rows: all('.rank .row').map(t), rest: t(one('.rank .rest')), uses: t(one('.uses h2')), line: all('.it').map(t), more: t(one('.line .rest')),
-    squares: squares.length, none: squares.filter((x) => x.matches('.none')).length, marked: squares.filter((x) => x.matches('.on:not(.none)')).map((x) => x.dataset.open.slice(4)),
+    // The apps under the row of the brief ones are read by the checks of that row.
+    rows: all('.rank ol > li > .row, .rank .row:not(li *)').map(t), sites: all('.rank .sites .row').map(t), rest: t(one('.rank .rest')), uses: t(one('.uses h2')), line: all('.it').map(t), more: t(one('.line .rest')),
+    squares: squares.length, marked: squares.filter((x) => x.matches('.on')).map((x) => x.dataset.open.slice(4)),
     levels: Object.fromEntries(squares.filter((x) => x.dataset.l !== '0').map((x) => [x.dataset.open.slice(9), Number(x.dataset.l)])),
-    strips: all('.when ol li').map((li) => `${t(li.querySelector('span'))} ${[...li.querySelectorAll('.track i')].map((i) => `${clock(parseFloat(i.style.left))}-${clock(parseFloat(i.style.left) + parseFloat(i.style.width))}`).join(' ')}`.trim()),
-    usual: Object.fromEntries(all('.week7 .sq').filter((x) => x.dataset.l !== '0').map((x) => tip(x).split(' '))),
+    strips: all('.hills li').map((li) => `${t(li.querySelector('span'))} ${stretches(li).join(' ')}`.trim()),
+    usual: Object.fromEntries(averages.filter(([, said]) => said !== '没用过' && said !== '不到1分钟')),
     can: all('.date .ico').map((x) => !x.disabled), focus: document.activeElement?.dataset?.fk ?? document.activeElement?.tagName ?? null,
   };
-});
+}));
 /** A few of these things: `await says(p, 'head', 'delta')`. */
 export const says = async (p, ...keys) => { const v = await view(p); return keys.map((k) => v[k]); };
 export const press = async (p, key) => { await p.click(`[data-fk="${key}"]`); await settled(p); };
 export const at = (p, name) => p.locator(`main.${name}`).waitFor();
+/** Shows the sites of a browser, where they are not shown. */
+export const unfold = async (p, browser) => {
+  const row = p.locator(`.rank [data-sites="app:${browser}"]`);
+  if ((await row.getAttribute('aria-expanded')) === 'false') { await row.click(); await settled(p); }
+};
 /** Files named by date; `now` in the viewer's zone. */
 export const files = (dir, now, extra = '') => `${origin}/?data=/fixtures/${dir}/&now=${now}${extra}`;
 export const DEMO = `${origin}/?demo&now=2026-12-17T20:43`;

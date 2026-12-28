@@ -3,7 +3,9 @@
 // unchanged; this module keeps the zone run table, status and data
 // revisions, buffers events during a resync and drops stale results.
 
-import type { CaptureControl, CaptureState, DaySource } from '../data/source.ts';
+import type { CaptureControl, CaptureState, DaySource, PauseFor } from '../data/source.ts';
+import { setLanguage, type Lang } from '../i18n/lang.ts';
+import { takenParts, type DayCorrections } from '../data/edits.ts';
 import { isDate } from '../data/time.ts';
 import type { Mode } from '../ui/light.ts';
 import type { Tint } from '../ui/tint.ts';
@@ -49,7 +51,29 @@ export interface Transport {
   openDataDir?(): Promise<boolean>;
   /** Opens an allowlisted project URL in the system browser. */
   openLink?(key: AboutLinkKey): Promise<boolean>;
+  /** The window's own dialog, then the data job on the file picked there. Null: nothing was picked. */
+  backup?(ref: Ref): Promise<unknown>;
+  exportCSV?(ask: ExportAsk, ref: Ref): Promise<unknown>;
+  chooseBackup?(ref: Ref): Promise<unknown>;
+  /** The look as the window keeps it, which restoring a backup may have changed. */
+  savedLook?(): Promise<SavedLook | null>;
+  /** Only the tray panel's page uses these. */
+  panel?: PanelWindow;
 }
+
+/** What the tray panel's page asks of its window, and hears of it. */
+export interface PanelWindow {
+  /** The page has drawn itself, this many pixels high. */
+  drawn(height: number): void;
+  close(): void;
+  /** To the main window. */
+  main(): void;
+  /** The panel has come on to the screen, or left it. */
+  onView(cb: (v: { open: boolean; keyboard: boolean }) => void): (() => void) | void;
+}
+
+/** Which rows a CSV file is to have, and of which days. */
+export interface ExportAsk { kind: 'intervals' | 'daily'; from: string; to: string }
 
 /** `pane`: the colour of the window before its page is there. */
 export interface SavedLook { mode: Mode; day: Tint & { pane: string }; night: Tint & { pane: string } }
@@ -66,6 +90,10 @@ export interface Status {
   code?: string;
   captureRev: number;
   paused: boolean;
+  /** When a pause with an end goes on: "18:03", "明天" or a date. */
+  resumes?: string;
+  /** A pause has passed its end and could not be ended. */
+  overdue?: boolean;
   consent: boolean;
   apps: number;
   tray: string;
@@ -85,8 +113,23 @@ export interface Status {
   lastLost?: number;
   lastUnconfirmed?: number;
   unclean: boolean;
+  /** Paused because a change was not saved, not by the user. */
+  held?: boolean;
   settled?: 'first' | 'update';
   storeGen: number;
+  /** What became of the file of merged names, when it could not be used as it is; and its changes. */
+  names?: string;
+  namesRev?: number;
+  /** The same of the corrections of recorded time. */
+  corrections?: string;
+  correctionsRev?: number;
+  /** Counts changes of the website settings and of which browsers are connected. */
+  websitesRev?: number;
+  /** Recording is stopped on something a backup can be restored over. */
+  restorable?: boolean;
+  /** The language in force, and what the user set it by. */
+  language?: Lang;
+  languageChoice?: 'system' | Lang;
 }
 
 export const ConsentTextVersion = 3;
@@ -124,6 +167,18 @@ export async function wailsTransport(): Promise<Transport> {
   const rt = (await import(url)) as WailsRuntime;
   disableWailsClientResize();
   const by = (m: string, ...args: unknown[]) => rt.Call.ByName(FQN + m, ...args);
+  /** What came back over the pipe, if it is from the connection that was asked. */
+  const result = (answer: unknown, ref: Ref): unknown => {
+    const r = answer as (Ref & { result?: unknown; error?: HostErrorBody }) | null;
+    if (!r) throw new HostError({ code: 'internal' });
+    if (r.generation !== ref.generation || r.epoch !== ref.epoch) throw new HostError({ code: 'disconnected' });
+    if (r.error) throw new HostError(r.error);
+    return r.result ?? null;
+  };
+  const picked = async (ref: Ref, m: string, ...args: unknown[]) => {
+    const r = await by(m, ...args, ref);
+    return r ? result(r, ref) : null;
+  };
   return {
     async call(method, params, signal, ref) {
       if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
@@ -131,12 +186,9 @@ export async function wailsTransport(): Promise<Transport> {
       const onAbort = () => p.cancel?.();
       signal?.addEventListener('abort', onAbort, { once: true });
       try {
-        const r = (await p) as (Ref & { result?: unknown; error?: HostErrorBody }) | null;
+        const r = await p;
         if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-        if (!r) throw new HostError({ code: 'internal' });
-        if (r.generation !== ref.generation || r.epoch !== ref.epoch) throw new HostError({ code: 'disconnected' });
-        if (r.error) throw new HostError(r.error);
-        return r.result ?? null;
+        return result(r, ref);
       } finally {
         signal?.removeEventListener('abort', onAbort);
       }
@@ -159,6 +211,19 @@ export async function wailsTransport(): Promise<Transport> {
     },
     async openDataDir() { return (await by('OpenDataDir')) === true; },
     async openLink(key) { return (await by('OpenLink', key)) === true; },
+    backup(ref) { return picked(ref, 'Backup'); },
+    exportCSV(ask, ref) { return picked(ref, 'ExportCSV', ask.kind, ask.from, ask.to); },
+    chooseBackup(ref) { return picked(ref, 'ChooseBackup'); },
+    async savedLook() { return ((await by('SavedLook')) as SavedLook | null) ?? null; },
+    panel: {
+      drawn(height) { by('PanelDrawn', height).catch(() => {}); },
+      close() { by('PanelClose').catch(() => {}); },
+      main() { by('PanelMain').catch(() => {}); },
+      onView(cb) { return rt.Events.On('ohmytai:panel', (e) => {
+        const v = e.data as { open?: unknown; keyboard?: unknown } | null;
+        cb({ open: v?.open === true, keyboard: v?.keyboard === true });
+      }); },
+    },
   };
 }
 
@@ -190,7 +255,7 @@ interface AdapterOptions {
 }
 interface DayChange { dataRev: number; storeGen: number; zoneRev: number; dates: string[] }
 /** What day.read and days.read answer: how new it is, and the rest. */
-interface Answer { zoneRev: number; dataRev: number; storeGen: number; day?: unknown }
+interface Answer { zoneRev: number; dataRev: number; storeGen: number; day?: unknown; corrected?: unknown }
 
 /** Adds a later event to a waiting one, as the background does for a slow pipe: the newest status, and all changed days. */
 function merged(old: HostEvent, ev: HostEvent): boolean {
@@ -235,6 +300,8 @@ export class Desktop {
   private storeGen = 0;
   private zoneRev = 0;
   private readonly dateRev = new Map<string, number>();
+  /** What each answer of readDay said of corrections. */
+  private readonly held = new WeakMap<object, DayCorrections>();
   private readonly listeners = new Set<ChangeListener>();
   private readonly statusListeners = new Set<(s: Status) => void>();
   status: Status | null = null;
@@ -309,10 +376,15 @@ export class Desktop {
     const old = this.status;
     if ((old && status.statusRev <= old.statusRev) || status.storeGen < this.storeGen) return;
     this.status = status;
+    // Before anyone hears of the status: what is drawn from it is worded in its language.
+    const reworded = setLanguage(status.language);
     this.advance(status.storeGen, this.zoneRev);
     if (status.settings !== 'unsaved') this.unsavedPause = false;
     for (const l of [...this.statusListeners]) l(status);
-    if (old && (old.storeGen !== status.storeGen || old.firstDate !== status.firstDate)) this.emit('all');
+    // The background makes some names up, in its language: they are read again.
+    if (old && (reworded || old.storeGen !== status.storeGen || old.firstDate !== status.firstDate || old.namesRev !== status.namesRev)) this.emit('all');
+    // A change is sent with the revision its day was read at: every day at hand is read again.
+    else if (old && old.correctionsRev !== status.correctionsRev && this.dateRev.size) this.emit([...this.dateRev.keys()]);
   }
 
   private applyZone(table: ZoneTable, now?: number): boolean {
@@ -473,9 +545,18 @@ export class Desktop {
   }
 
   async readDay(date: string, signal?: AbortSignal): Promise<unknown> {
-    const { day } = await this.read('day.read', { date }, date, signal);
-    if (day == null) throw new HostError({ code: 'internal' });
-    return day;
+    const s = this.live();
+    for (;;) {
+      if (s.syncing) await s.syncing;
+      // Taken before asking, so it is never newer than the day. One that moved
+      // meanwhile may have passed this date by: then the day is asked for again.
+      const rev = this.status?.correctionsRev ?? 0;
+      const { day, corrected } = await this.read('day.read', { date }, date, signal);
+      if (day == null) throw new HostError({ code: 'internal' });
+      if (rev !== (this.status?.correctionsRev ?? 0)) continue;
+      this.held.set(day, { rev, taken: takenParts(corrected) });
+      return day;
+    }
   }
 
   /** Days that change meanwhile are the caller's to read again: it hears of them like everyone. */
@@ -560,12 +641,14 @@ export class Desktop {
         displayedRev = s.captureRev;
         return s.paused ? 'paused' : 'recording';
       },
-      async setPaused(paused: boolean): Promise<CaptureState> {
+      timed: true,
+      resumes: () => (self.status?.paused ? self.status.resumes ?? '' : ''),
+      async setPaused(paused: boolean, length?: PauseFor): Promise<CaptureState> {
         self.live(owner);
         if (!self.ready || !self.status || !['recording', 'paused'].includes(self.status.phase)) throw unavailable();
         const baseRev = self.status.captureRev;
         if (displayedRev !== undefined && displayedRev < baseRev) throw new HostError({ code: 'conflict' });
-        const r = await self.call('capture.setPaused', { paused, baseRev }) as { paused: boolean; captureRev: number; saved: boolean };
+        const r = await self.call('capture.setPaused', { paused, baseRev, ...(paused && length ? { for: length } : {}) }) as { paused: boolean; captureRev: number; saved: boolean };
         self.live(owner);
         self.unsavedPause = r.paused && !r.saved;
         await self.refreshStatus().catch(() => null);
@@ -592,6 +675,7 @@ export class Desktop {
       },
       zoneRules: () => self.table?.zoneRev,
       readDay: async (date, signal) => { self.live(owner); return self.readDay(date, signal); },
+      corrections: (answer) => self.held.get(answer as object),
       readSums: async (from, to, signal) => { self.live(owner); return self.readSums(from, to, signal); },
       capture,
       changes(listener) {

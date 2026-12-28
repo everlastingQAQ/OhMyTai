@@ -13,6 +13,7 @@ const SVG = {
   back: line('<path d="M19 12H5.5M11 6l-6 6 6 6"/>', 2.2),
   dots: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg>',
   close: line('<path d="M7 7l10 10M17 7L7 17"/>'),
+  done: line('<circle cx="12" cy="12" r="10"/><path d="M7.2 12.4l3.2 3.2 6.4-7"/>', 1.7),
   plus: line('<path d="M12 5v14M5 12h14"/>'),
   undo: line('<path d="M8.5 5L4.5 9l4 4"/><path d="M5 9h9a5 5 0 0 1 0 10h-3"/>'),
   retry: line('<path d="M19 12a7 7 0 1 1-2.1-5M19 3.5V8h-4.5"/>'),

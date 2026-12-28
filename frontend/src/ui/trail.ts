@@ -31,6 +31,31 @@ export function replace(page: Page, hash: string): number {
   return nav;
 }
 
+/** What was done while our own step back was still on its way. */
+let waiting: (() => void)[] | null = null;
+
+/**
+ * One step back of our own. History takes a moment over it, and whatever wrote
+ * to history meanwhile would write on the entry being left: so what the user
+ * does in that moment waits, see `settled`.
+ */
+export function stepBack(): void {
+  if (waiting) return;
+  waiting = [];
+  // Added now, so it runs after those that show the page the step leads to.
+  addEventListener('popstate', () => {
+    const then = waiting!;
+    waiting = null;
+    for (const act of then) settled(act);
+  }, { once: true });
+  history.back();
+}
+
+/** Now, or once the step back that is on its way has arrived. */
+export function settled(act: () => void): void {
+  if (waiting) waiting.push(act); else act();
+}
+
 /** Another value for one of the words the window was opened with, should the page ever be loaded again. */
 export function amend(name: string, value: string): void {
   const q = new URLSearchParams(location.search);
@@ -45,6 +70,7 @@ export function goByKeys(): void {
     if (!way || !e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
     e.preventDefault();
     // Never out of our own pages, and not from under a question or a menu.
-    if (!e.repeat && (way > 0 || entry()?.over) && !inHand() && !document.querySelector('dialog[open]')) history.go(way);
+    if (e.repeat) return;
+    settled(() => { if ((way > 0 || entry()?.over) && !inHand() && !document.querySelector('dialog[open]')) history.go(way); });
   });
 }

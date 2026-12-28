@@ -197,3 +197,15 @@ func TestPrivateIconPathsAndFiles(t *testing.T) {
 	}
 	rel()
 }
+
+// previous-exit.json is only ever renamed onto, never read: whatever stands
+// there must not stop recording.
+func TestPreviousExitRecordIsNotPartOfTheDataCheck(t *testing.T) {
+	l := In(filepath.Join(t.TempDir(), "private"))
+	if err := errors.Join(Ensure(l, ""), os.MkdirAll(filepath.Join(l.State, "previous-exit.json", "held"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyData(l, "", "test.log"); err != nil {
+		t.Fatal(err)
+	}
+}

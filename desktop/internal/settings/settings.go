@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/durable"
 	"ohmytai/desktop/internal/strictjson"
 )
 
@@ -339,8 +340,12 @@ func (s *Settings) validDiskSettings() bool {
 
 // Reserve the target before renaming. Two corrupt files in the same second
 // must not replace one another, including on systems where Rename replaces.
-func (st *Store) keepBad(file string) (string, error) {
-	base := fmt.Sprintf("%s.bad-%s", file, st.now().UTC().Format("20060102T150405Z"))
+func (st *Store) keepBad(file string) (string, error) { return KeepAside(file, st.now()) }
+
+// KeepAside renames a file that cannot be used to <name>.bad-<UTC>, byte for
+// byte, and returns that name. Nothing is overwritten.
+func KeepAside(file string, now time.Time) (string, error) {
+	base := fmt.Sprintf("%s.bad-%s", file, now.UTC().Format("20060102T150405Z"))
 	for n := 0; ; n++ {
 		path := base
 		if n > 0 {
@@ -360,7 +365,7 @@ func (st *Store) keepBad(file string) (string, error) {
 			_ = os.Remove(path)
 			return "", err
 		}
-		syncDir(filepath.Dir(path))
+		durable.SyncDir(filepath.Dir(path))
 		return filepath.Base(path), nil
 	}
 }
@@ -401,34 +406,4 @@ func (st *Store) now() time.Time {
 }
 
 // WriteAtomic writes a sibling temp file, flushes it and replaces path.
-func WriteAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmp) // our own temp file only
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := replaceFile(tmp, path); err != nil {
-		return err
-	}
-	ok = true
-	syncDir(dir)
-	return nil
-}
+func WriteAtomic(path string, data []byte) error { return durable.WriteFile(path, data) }

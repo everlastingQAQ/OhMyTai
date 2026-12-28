@@ -80,7 +80,7 @@ export function buildDay(s: Snapshot, nowSec: number): DayModel {
 }
 
 /** The same day under the categories its apps are in now. */
-export const sortedDay = (m: DayModel, sort: Sorter): DayModel => ({ ...m, snapshot: { ...m.snapshot, timeline: m.snapshot.timeline.map((x) => ({ ...x, category: sort(x.own.merged, x.category) })) } });
+export const sortedDay = (m: DayModel, sort: Sorter): DayModel => ({ ...m, snapshot: { ...m.snapshot, timeline: m.snapshot.timeline.map((x) => ({ ...x, category: sort(x.own.merged, x.category, x.own.app.name) })) } });
 
 /** "HH:MM–HH:MM" on the day's clock; a repeated reading carries its offset. */
 export const dayRange = (m: DayModel, a: Instant, b: Instant): string => rangeLabel(a, b, m.date, m.repeated ?? undefined);

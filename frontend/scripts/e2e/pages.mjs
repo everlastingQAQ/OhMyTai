@@ -3,10 +3,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { noOverflow } from '../lab.mjs';
-import { assert, at, atScroll, check, DEMO, files, focusKey, mins, origin, page, press, samples, says, scrolled, settled, shot, sum, text, view } from './lab.mjs';
+import { v2Day } from '../../src/demo/v2.ts';
+import { assert, at, atScroll, check, DEMO, files, focusKey, mins, origin, page, press, samples, says, scrolled, settled, shot, sum, text, unfold, view } from './lab.mjs';
 
 const open = async (url = DEMO, ...size) => { const p = await page(...size); await p.goto(url); await settled(p); return p; };
 const CODE = '[data-app="site:code.example.org"]';
+/** The site both browsers of the sample were on, as a row of the one that was on it longest. */
+const openSite = async (p) => { await unfold(p, 'Navigator'); await p.click(`.rank .sites ${CODE}`); };
+const CODE_ROW = 'site:app:Navigator:site:code.example.org';
 
 check('sample day: it says so, and nothing claims to record', async () => {
   const p = await open();
@@ -24,14 +28,20 @@ check('sample day: it says so, and nothing claims to record', async () => {
 
 check('the bars, the list, the shares and the timeline of a day all add up to its total', async () => {
   const p = await open();
-  await press(p, 'all');
   await press(p, 'more');
   const v = await view(p);
-  assert.deepEqual([v.rows.length, v.line.length, v.rest, v.more], [10, 14, '收起', null]);
+  assert.deepEqual([v.rows.length, v.line.length, v.rest, v.more], [7, 13, null, null]);
   for (const [what, xs] of Object.entries({ bars: v.bars.map((b) => b.split('，')[0]), rows: v.rows, line: v.line.map((x) => x.slice(5)) })) assert.equal(sum(xs), 396, what);
   assert.equal(v.cats.slice(1).reduce((n, c) => n + parseInt(c.match(/\d+(?=%)/)[0], 10), 0), 100);
   assert.equal(v.bars[9], '9点到10点 1小时，CodeStudio 46分钟，Chatter 14分钟');
-  assert.deepEqual(v.line.slice(0, 3), ['20:30video.example.net13分', '15:39CodeStudio等2个28分', '15:05code.example.org34分']);
+  assert.deepEqual(v.line.slice(0, 3), ['20:30Browser13分', '15:39CodeStudio等2个28分', '15:05Navigator34分']);
+  // A browser opens to its sites and what has none; they add up to its own row.
+  for (const [browser, told, inside] of [['Browser', 'Browser1小时24分', ['video.example.net34分', 'code.example.org30分', 'forum.example.com11分', '其他9分']], ['Navigator', 'Navigator50分', ['code.example.org34分', 'docs.example.com16分', '其他—']]]) {
+    assert.ok(v.rows.includes(told), told);
+    await unfold(p, browser);
+    assert.deepEqual(await p.locator(`.rank [data-sites="app:${browser}"] + .sites .row`).evaluateAll((xs) => xs.map((x) => x.textContent.replace(/\s/g, '').replace(/^[A-Z](?=[a-z]+\.)/, ''))), inside);
+    assert.equal(sum(inside.map((x) => x.replace('—', '0分'))), mins(told.slice(browser.length)), browser);
+  }
 });
 
 check('from day to day: one entry in the history, the address, the first day, and back to today', async () => {
@@ -57,7 +67,7 @@ check('from day to day: one entry in the history, the address, the first day, an
 check('a day, a week, a month and a year: the place stays, and so does what was picked', async () => {
   const p = await open(`${origin}/?demo&days=400&now=2026-12-17T20:43`);
   await press(p, 'cat:Work');
-  for (const [by, hash, name, ticks] of [['week', '#/week', '这周12月14日到20日', 7], ['month', '#/month', '这个月12月', 31], ['year', '#/year', '今年2026年', 12], ['day', '', '今天12月17日周四', 24]]) {
+  for (const [by, hash, name, ticks] of [['week', '#/week', '这周12月14日到20日', 7], ['month', '#/month', '这个月2026年12月', 31], ['year', '#/year', '今年2026年', 12], ['day', '', '今天12月17日周四', 24]]) {
     await press(p, `by:${by}`);
     const v = await view(p);
     assert.deepEqual([v.hash, v.name, v.ticks.length, v.cat, v.focus, v.entries], [hash, name, ticks, 'Work', `by:${by}`, 1]);
@@ -81,7 +91,7 @@ check('a category narrows the number, the bars, the list and the timeline, and l
   const p = await open(), all = await view(p);
   await press(p, 'cat:Work');
   let v = await view(p);
-  assert.deepEqual([v.head, v.rows, v.cats, v.focus], ['3小时29分', ['CodeStudio1小时58分', 'code.example.org1小时4分', 'Terminal27分'], all.cats, 'cat:Work']);
+  assert.deepEqual([v.head, v.rows, v.cats, v.focus], ['3小时29分', ['CodeStudio1小时58分', 'Navigator34分', 'Browser30分', 'Terminal27分'], all.cats, 'cat:Work']);
   // The bars keep their heights; the part of the category is told and stands out in them.
   assert.deepEqual([v.heights, v.bars[13], v.bars[10]], [all.heights, '13点到14点 46分钟，工作 没用过', '10点到11点 52分钟，工作 52分钟']);
   const lit = await p.locator('.bars li').evaluateAll((xs) => xs.map((x) => { const f = x.querySelector('.fill'); return f && f.querySelector('i').offsetHeight / f.offsetHeight; }));
@@ -89,7 +99,7 @@ check('a category narrows the number, the bars, the list and the timeline, and l
   assert.equal(sum(v.line.map((x) => x.slice(5))), 209);
   await shot(p, 'day-work-1280.png');
   await press(p, 'cat:Study');
-  assert.deepEqual(await says(p, 'head', 'rows', 'cat'), ['1小时14分', ['Notebook58分', 'docs.example.com16分'], 'Study']);
+  assert.deepEqual(await says(p, 'head', 'rows', 'cat'), ['1小时14分', ['Notebook58分', 'Navigator16分'], 'Study']);
   await press(p, 'cat:Study');
   assert.deepEqual(await view(p), { ...all, focus: 'cat:Study' });
   await press(p, 'cat:Study');
@@ -131,16 +141,24 @@ check('an hour is picked out of the day and let go: by its bar, its button and E
 });
 
 check('long lists fold and say how much more there is', async () => {
-  const p = await open(), all = p.locator('[data-act=all]');
-  assert.deepEqual([(await view(p)).rows.length, (await view(p)).rest, await all.getAttribute('aria-expanded')], [8, '另外2个', 'false']);
+  // Twelve apps, each a few minutes shorter than the one before.
+  const DATE = '2026-12-17', names = Array.from({ length: 12 }, (_, i) => `App ${String.fromCharCode(65 + i)}`);
+  let at = 8 * 60;
+  const day = v2Day('Asia/Shanghai', DATE, names.map((app, i) => ({ s: at, e: (at += 40 - i), r: 6, t: { app, cat: 'work' } })), Number.MAX_SAFE_INTEGER);
+  const q = await page(), all = q.locator('[data-act=all]');
+  await q.route('**/fixtures/many/*.json', (r) => r.fulfill(r.request().url().endsWith(`${DATE}.json`) ? { contentType: 'application/json', body: JSON.stringify(day) } : { status: 404 }));
+  await q.goto(files('many', `${DATE}T20:43`, `&first=${DATE}`));
+  await settled(q);
+  assert.deepEqual([(await view(q)).rows.length, (await view(q)).rest, await all.getAttribute('aria-expanded')], [8, '另外4个', 'false']);
   await all.click();
-  assert.deepEqual([(await view(p)).rows.slice(8), (await view(p)).rest, await all.getAttribute('aria-expanded'), await focusKey(p)], [['forum.example.com11分', 'Browser9分'], '收起', 'true', 'all']);
+  assert.deepEqual([(await view(q)).rows.slice(8), (await view(q)).rest, await all.getAttribute('aria-expanded'), await focusKey(q)], [['AppI32分', 'AppJ31分', 'AppK30分', 'AppL29分'], '收起', 'true', 'all']);
   await all.click();
-  assert.equal((await view(p)).rows.length, 8);
-  assert.deepEqual(await says(p, 'more'), ['更早5段']);
+  assert.equal((await view(q)).rows.length, 8);
+  const p = await open();
+  assert.deepEqual(await says(p, 'more'), ['更早4段']);
   await press(p, 'more');
   const v = await view(p);
-  assert.deepEqual([v.more, v.line.length, v.line[9]], [null, 14, '10:28code.example.org30分']);
+  assert.deepEqual([v.more, v.line.length, v.line[9]], [null, 13, '10:28Browser30分']);
   assert.ok(await p.locator('.it').nth(9).evaluate((e) => e === document.activeElement), 'the focus goes on with the first of the new ones');
 });
 
@@ -160,25 +178,27 @@ check('bars are as long and as high as the time they stand for', async () => {
 
 check('the page of an app: from the list and from the timeline, and every way back leads to where it was', async () => {
   const p = await open();
-  await p.click(`.rank ${CODE}`);
+  await openSite(p);
   await at(p, 'app');
   let v = await view(p);
   assert.deepEqual([v.self, v.hash, v.entries, v.head, v.delta, v.uses, v.rows, v.focus], ['code.example.org', '#/app/day', 2, '1小时4分', '比昨天这时候多23分钟', '2次', ['15:05–15:3934分', '10:28–10:5830分'], 'back']);
-  assert.deepEqual([v.bars.filter((b) => b !== '-'), v.squares, v.marked], [['10点到11点 30分钟', '15点到16点 34分钟'], 179, ['2026-12-17']]);
+  assert.deepEqual([v.bars.filter((b) => b !== '-'), v.squares, v.marked], [['10点到11点 30分钟', '15点到16点 34分钟'], 14, ['2026-12-17']]);
   assert.equal(await text(p, '.self .cat'), '工作');
   assert.ok(!/code|example/.test(await p.evaluate(() => JSON.stringify(history.state) + location.href)), 'no names in the address or the history');
   await shot(p, 'app-day-1280.png');
   await p.click('[data-act=back]');
   await at(p, 'time');
-  assert.deepEqual(await says(p, 'hash', 'focus'), ['', 'app:site:code.example.org']);
+  assert.deepEqual(await says(p, 'hash', 'focus'), ['', CODE_ROW]);
   await p.goForward();
   await at(p, 'app');
   assert.deepEqual(await says(p, 'self', 'focus'), ['code.example.org', 'back']);
   await p.keyboard.press('Escape');
   await at(p, 'time');
-  assert.equal(await focusKey(p), 'app:site:code.example.org');
-  await p.locator(`.line ${CODE}`).last().click();
+  assert.equal(await focusKey(p), CODE_ROW);
+  // In 时间轴 a browser is the browser, and its page holds what was on sites too.
+  await p.locator('.line [data-app="app:Navigator"]').last().click();
   await at(p, 'app');
+  assert.equal((await view(p)).self, 'Navigator');
   await p.goBack();
   await at(p, 'time');
   assert.match(await focusKey(p), /^it:\d+$/);
@@ -198,7 +218,7 @@ check('Alt with an arrow goes back and forward, one page at a time and never out
   await alt('Left');
   await still();
   assert.deepEqual(await says(p, 'page', 'entries'), ['time', 2], 'what lies before is not ours');
-  await p.click(`.rank ${CODE}`);
+  await openSite(p);
   await at(p, 'app');
   // The arrows alone walk over the squares: a day back, and Alt does not go on to the week before.
   await p.locator('.cells [tabindex="0"]').focus();
@@ -207,11 +227,11 @@ check('Alt with an arrow goes back and forward, one page at a time and never out
   assert.equal(square, 'sq:2026-12-16');
   await alt('Left');
   await at(p, 'time');
-  assert.equal(await focusKey(p), 'app:site:code.example.org');
+  assert.equal(await focusKey(p), CODE_ROW);
   await alt('Right');
   await at(p, 'app');
   assert.equal(await focusKey(p), square);
-  await p.locator('.cells .sq.on:not(.none)').click();
+  await p.locator('.cells .sq.on').click();
   await settled(p);
   assert.deepEqual(await says(p, 'page', 'entries'), ['app', 4]);
   // Held down, it is one step all the same; with Ctrl or Shift it is none.
@@ -231,7 +251,7 @@ check('Alt with an arrow goes back and forward, one page at a time and never out
 
 check('the page of an app by the week, the month and the year; a use leads to its day', async () => {
   const p = await open(`${origin}/?demo&days=400&now=2026-12-17T20:43`);
-  await p.click(`.rank ${CODE}`);
+  await openSite(p);
   await at(p, 'app');
   for (const [by, hash, unit] of [['week', '#/app/week', '次'], ['month', '#/app/month', '天'], ['year', '#/app/year', '天']]) {
     await press(p, `by:${by}`);
@@ -273,7 +293,7 @@ check('概览 leads home from anywhere, as it was left, and there to today', asy
 });
 
 check('addresses: what is no date or no page of ours leads home, a direct link has a way back', async () => {
-  for (const [hash, want, name] of [['#/week/2026-12-10', '#/week/2026-12-10', '上周12月7日到13日'], ['#/day/2026-12-17', '', '今天12月17日周四'], ['#/week/2026-02-30', '#/week', '这周12月14日到20日'], ['#/month/2031-01-01', '#/month', '这个月12月'], ['#/day/2020-01-01', '#/day/2026-12-04', '12月4日周五'],
+  for (const [hash, want, name] of [['#/week/2026-12-10', '#/week/2026-12-10', '上周12月7日到13日'], ['#/day/2026-12-17', '', '今天12月17日周四'], ['#/week/2026-02-30', '#/week', '这周12月14日到20日'], ['#/month/2031-01-01', '#/month', '这个月2026年12月'], ['#/day/2020-01-01', '#/day/2026-12-04', '12月4日周五'],
     ['#/timeline/2026-12-16', '', '今天12月17日周四'], ['#/app/week', '#/week', '这周12月14日到20日'], ['#/apps', '', '今天12月17日周四']]) {
     const p = await open(DEMO + hash);
     assert.deepEqual(await says(p, 'hash', 'name', 'page', 'entries'), [want, name, 'time', 1], hash);
@@ -283,7 +303,7 @@ check('addresses: what is no date or no page of ours leads home, a direct link h
 for (const [id, hash] of [['a day', ''], ['a week', '#/week'], ['an app', '']]) {
   check(`the window scrolls as a whole, the bar too, wherever the mouse is and by the keys: ${id}`, async () => {
     const p = await open(DEMO + hash, 1280, 560, { reducedMotion: 'reduce' });
-    if (id === 'an app') { await p.click(`.rank ${CODE}`); await at(p, 'app'); await press(p, 'by:month'); await p.evaluate(() => document.activeElement.blur()); }
+    if (id === 'an app') { await openSite(p); await at(p, 'app'); await press(p, 'by:month'); await p.evaluate(() => document.activeElement.blur()); }
     const box = () => p.evaluate(() => {
       const r = document.querySelector('#root'), own = [...r.querySelectorAll('*')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1);
       return { at: Math.round(r.scrollTop), end: r.scrollHeight - r.clientHeight, bar: Math.round(document.querySelector('.top').getBoundingClientRect().bottom), foot: Math.round(document.querySelector('main').getBoundingClientRect().bottom), own: own.map((e) => e.className) };
@@ -314,7 +334,7 @@ check('back and forward lead to where a page was left; any other page opens at i
   await p.mouse.move(640, 300);
   await p.mouse.wheel(0, 150);
   await atScroll(p, 150);
-  await p.locator('.rank .row').nth(1).click();
+  await p.locator('.rank .row[data-app]').nth(1).click();
   await at(p, 'app');
   assert.equal(await scrolled(p), 0);
   await p.mouse.wheel(0, 70);
@@ -340,7 +360,7 @@ check('what the mouse rests on is told beside it, inside the window, and no more
   const p = await open();
   await p.hover('[data-fk="bar:11"]');
   await p.locator('.tip.show').waitFor();
-  assert.deepEqual(await lines(p), ['11 点到 12 点', '1 小时', 'Code Studio', '24 分钟', 'Terminal', '20 分钟', 'docs.example.com', '16 分钟']);
+  assert.deepEqual(await lines(p), ['11 点到 12 点', '1 小时', 'Code Studio', '24 分钟', 'Terminal', '20 分钟', 'Navigator', '16 分钟']);
   await p.hover('.which');
   assert.equal(await p.locator('.tip.show').count(), 0);
   await p.hover('.it >> nth=1');
@@ -354,7 +374,7 @@ check('what the mouse rests on is told beside it, inside the window, and no more
 });
 
 for (const [w, h] of [[1280, 769], [720, 560], [420, 800]]) check(`what is told beside the mouse stays inside the window and off what it tells of: ${w}`, async () => {
-  for (const [hash, spots] of [['', ['[data-fk="bar:0"]', '[data-fk="bar:20"]', '.it']], ['#/week', ['[data-fk="bar:2026-12-14"]', '.cells .sq:first-child', '.cells .sq:last-child', '.when li:nth-child(3) .track']], ['#/month', ['.week7 .sq', '.week7 .sq:last-child', '[data-fk="bar:2026-12-04"]']]]) {
+  for (const [hash, spots] of [['', ['[data-fk="bar:0"]', '[data-fk="bar:20"]', '.it']], ['#/week', ['[data-fk="bar:2026-12-14"]', '.cells .sq:first-child', '.cells .sq:last-child', '.hills li:nth-child(3)']], ['#/month', ['.usual .hits i:first-child', '.usual .hits i:last-child', '[data-fk="bar:2026-12-04"]']]]) {
     const p = await open(DEMO + hash, w, h, { reducedMotion: 'reduce' });
     for (const s of spots) {
       const spot = p.locator(s).first();
@@ -381,7 +401,9 @@ for (const [w, h] of [[1280, 800], [1600, 1000], [900, 700], [420, 900], [320, 7
       if (by === 'app') {
         await press(p, 'by:day');
         if (!(await p.locator('.rank .row').count())) continue;
-        await p.locator('.rank .row').first().click();
+        // Early in the day there may be a browser only, which opens to the rows that lead on.
+        if (!(await p.locator('.rank .row[data-app]').count())) await p.locator('.rank [data-sites]').first().click();
+        await p.locator('.rank .row[data-app]').first().click();
         await at(p, 'app');
       } else if (by !== 'day') await press(p, `by:${by}`);
       const bad = await p.evaluate(() => {
@@ -488,6 +510,9 @@ check('long names keep the times and the way back on screen', async () => {
     };
     await noOverflow(p);
     await inside('the times', '.row .dur', '.it .dur');
+    await p.locator('.rank [data-sites]').first().click();
+    await inside('the times of the sites', '.sites .row .dur');
+    await noOverflow(p);
     await p.click('.row[data-app^="site:wwww"]');
     await at(p, 'app');
     for (const by of ['day', 'week']) {
@@ -513,8 +538,12 @@ check('a day of the background: its own numbers, by category and by app', async 
   assert.ok(!v.line.some((r) => /\d\d:\d\d:\d\d/.test(r)), 'a gap of one second is told nowhere');
   // Amber Orbit was used for one category in the morning and for two others after lunch.
   const at9 = async (cat) => { await press(p, `cat:${cat}`); return says(p, 'head', 'rows', 'line'); };
-  assert.deepEqual(await at9('Study'), ['40分', ['learn.example40分'], ['09:05learn.example40分']]);
-  assert.deepEqual(await at9('Entertainment'), ['30分', ['watch.example30分'], ['13:12watch.example30分']]);
+  // The list has a row for each browser, with its sites inside; 时间轴 a row for each stay in one.
+  assert.deepEqual(await at9('Study'), ['40分', ['BlueOrbit30分', 'AmberOrbit10分'], ['09:35AmberOrbit10分', '09:05BlueOrbit30分']]);
+  for (const browser of ['Blue Orbit', 'Amber Orbit']) await unfold(p, browser);
+  assert.deepEqual((await view(p)).sites.map((x) => x.replace(/^L(?=l)/, '')), ['learn.example30分', '其他—', 'learn.example10分', '其他—']);
+  assert.deepEqual(await at9('Entertainment'), ['30分', ['AmberOrbit30分'], ['13:12AmberOrbit30分']]);
+  assert.deepEqual((await view(p)).sites.map((x) => x.replace(/^W(?=w)/, '')), ['watch.example30分', '其他—']);
   assert.deepEqual(await at9('Other'), ['7分', ['AmberOrbit7分'], ['13:42AmberOrbit7分']]);
 });
 

@@ -58,10 +58,23 @@ func sample(at time.Time, i int) observe.Sample {
 	return observe.Sample{At: at.Add(time.Duration(i) * time.Second), Tick: tick, Input: uint32(tick), App: "Editor"}
 }
 
+// keepUp waits while much is still to be written. A test hands seconds over
+// far faster than the one a second of a real source, and the writer holds an
+// hour of them at most: what comes on top is counted lost.
+func keepUp(run *collector.Session) {
+	for run.WriteState().PendingSeconds > 1000 {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func replay(t *testing.T, s *activity.Store, at time.Time, n int, setup func(int, *observe.Sample)) collector.Change {
 	t.Helper()
+	var run *collector.Session
+	started := make(chan struct{})
 	run, err := collector.StartSource(t.Context(), s, source(func(ctx context.Context, sink observe.Sink) error {
+		<-started
 		for i := -1; i <= n; i++ {
+			keepUp(run)
 			p := sample(at, i)
 			setup(i, &p)
 			if !sink.Submit(sink.Gate(), p) {
@@ -73,6 +86,7 @@ func replay(t *testing.T, s *activity.Store, at time.Time, n int, setup func(int
 	if err != nil {
 		t.Fatal(err)
 	}
+	close(started)
 	if err := run.Wait(); err != nil {
 		t.Fatal(err)
 	}

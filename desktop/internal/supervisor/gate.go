@@ -123,6 +123,18 @@ func (g *readGate) read(parent context.Context, fn func(context.Context) (any, e
 	}
 }
 
+// hold counts work that reads the Store without this gate's budget, such as a
+// copy of it, among the reads a shutdown waits for.
+func (g *readGate) hold() (release func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return nil, false
+	}
+	g.wg.Add(1)
+	return g.wg.Done, true
+}
+
 // close refuses new reads and cancels running ones. Idempotent.
 func (g *readGate) close() {
 	g.mu.Lock()

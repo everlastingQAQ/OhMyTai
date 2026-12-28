@@ -67,6 +67,8 @@ func publicError(err error) error {
 		return ErrFull
 	case sqlitestore.ErrPermanent:
 		return ErrPermanent
+	case sqlitestore.ErrNewer:
+		return ErrNewer
 	case sqlitestore.ErrCloseFailed, ErrCloseFailed:
 		return ErrCloseFailed
 	case sqlitestore.ErrUntrusted, ErrUntrusted:

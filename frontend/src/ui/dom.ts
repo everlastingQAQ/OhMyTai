@@ -23,6 +23,14 @@ export function append(el: Node, children: Child[]): void {
   }
 }
 
+/** The same for an element of a drawing. */
+export function draw(tag: string, props: Props = {}, ...children: Child[]): SVGElement {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props)) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v === true ? '' : String(v));
+  append(el, children);
+  return el;
+}
+
 /** Set CSS properties (CSSOM, allowed under a strict CSP). */
 export function css<T extends HTMLElement>(el: T, styles: Record<string, string | number>): T {
   for (const [k, v] of Object.entries(styles)) el.style.setProperty(k, String(v));
@@ -69,9 +77,9 @@ export function scrollByKeys(box: HTMLElement): void {
   });
 }
 
-/** A menu hangs open, or a button or a slider is held: a page drawn anew would take it away from under the user's hand. */
+/** A menu hangs open, or a button, a slider or a stretch of a chart is held: a page drawn anew would take it away from under the user's hand. */
 export function inHand(): boolean {
-  return document.querySelector(':is(button, input):active, [popover]:popover-open') !== null || (CSS.supports('selector(:open)') && document.querySelector('select:open') !== null);
+  return document.querySelector(':is(button, input):active, [popover]:popover-open, [data-held]') !== null || (CSS.supports('selector(:open)') && document.querySelector('select:open') !== null);
 }
 
 /** Percent string for absolute positioning. */

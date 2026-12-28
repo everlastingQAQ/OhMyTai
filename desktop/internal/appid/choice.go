@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"ohmytai/desktop/internal/lang"
 )
 
 // Hint is temporary display text supplied by the application. It never
@@ -44,16 +46,20 @@ func productHint(product, company string) string {
 	}
 }
 
-func SuggestChoice(id Identity, label string) *Choice {
+func SuggestChoice(id Identity, label string, l lang.Lang) *Choice {
 	if !id.Valid() || SharedHost(id.Exe) && id.ID[0] != 'p' {
 		return nil
 	}
-	name, cat := Suggest(id.Exe)
+	name, cat := Suggest(id.Exe, l)
 	if safe := displayLabel(label); safe != "" {
 		name = safe
+		// A label with nothing to show in it reads as no name.
+		if safe == unnamedApp.In(lang.ZH) {
+			name = unnamedApp.In(l)
+		}
 	}
-	if id.Exe == "" && name == "应用" {
-		name = "商店应用 " + id.ID[1:7]
+	if id.Exe == "" && name == unnamedApp.In(l) {
+		name = storeApp.In(l) + " " + id.ID[1:7]
 	}
 	return &Choice{ID: id.ID, Exe: id.Exe, Name: name, Category: cat}
 }

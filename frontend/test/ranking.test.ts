@@ -14,13 +14,13 @@ import { daySum } from '../src/data/sums.ts';
 const root = join(import.meta.dirname, '..');
 const read = (rel: string) => JSON.parse(readFileSync(join(root, 'test/fixtures', rel), 'utf8'));
 const load = (rel: string): Snapshot => parseSnapshot(read(rel), rel.slice(-15, -5));
-const rows = (s: Snapshot, cat: string | null) => rowsOf(daySum(buildDay(s, 0)).uses, picker(cat, null)).map((r) => `${r.key}:${r.seconds}`);
+const rows = (s: Snapshot, cat: string | null) => rowsOf(daySum(buildDay(s, 0)).uses, picker(cat, null)).flatMap((r) => [`${r.key}:${r.seconds}`, ...r.sites.map((x) => `  ${x.key}:${x.seconds}`)]);
 
 test('a site belongs to nobody, everything else to its app; www. is a site of its own', () => {
   const s = load('go325/current/rank-2026-12-01.json');
   assert.deepEqual(s.timeline.map((x) => [x.own.merged.key, x.own.app.key]), s.timeline.map((x) => [`site:${x.domain}`, `app:${x.app}`]));
-  assert.deepEqual(rows(s, null), ['site:www.learn.example:1200', 'site:learn.example:600']);
-  assert.deepEqual(rows(load('ties/www-2026-12-04.json'), 'study'), ['site:learn.example:600', 'site:www.learn.example:600']);
+  assert.deepEqual(rows(s, null), ['app:Browser:1800', '  site:www.learn.example:1200', '  site:learn.example:600']);
+  assert.deepEqual(rows(load('ties/www-2026-12-04.json'), 'study'), ['app:Browser:1200', '  site:learn.example:600', '  site:www.learn.example:600']);
 });
 
 test('what is as long as another keeps one order, whichever came first', () => {

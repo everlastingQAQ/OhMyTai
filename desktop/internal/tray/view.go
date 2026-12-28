@@ -5,18 +5,22 @@
 package tray
 
 import (
-	"fmt"
+	"strings"
 	"time"
+
+	"ohmytai/desktop/internal/lang"
 )
 
 // View is what the tray shows.
 type View struct {
+	Language                              lang.Lang // of everything said here
+	Resumes                               string    // when a pause ends by itself, or ""
+	Today                                 string    // today's time so far, or ""
 	Phase                                 string
 	Stop                                  string
 	Code                                  string
 	Paused                                bool
 	Consent                               bool
-	Unclean                               bool
 	StatusRev                             uint64
 	CaptureRev                            uint64
 	UIDown, KeepStatus                    bool // do not launch a window on a missing pipe or lose the last exit path
@@ -38,8 +42,14 @@ type View struct {
 // Callbacks run on goroutines started by the tray thread, except
 // EndSession which the tray thread waits for (bounded by its budget).
 type Callbacks struct {
-	Show         func()
-	Pause        func(baseRev uint64)
+	Show  func()
+	Panel func(Click) // a single use of the icon
+	// Pause lasts as long as choice says: "30m", "1h", "tomorrow", or "" until
+	// it is ended.
+	Pause        func(baseRev uint64, choice string)
+	Hover        func()           // the pointer is on the icon: its text is about to be read
+	Minute       func(inUse bool) // once a minute, with whether someone is at the computer
+	Wake         func()           // the computer woke, or its clock was set
 	Resume       func(baseRev uint64)
 	Retry        func(statusRev uint64)
 	Exit         func()
@@ -61,9 +71,9 @@ func (cb Callbacks) control(id int, v View) {
 		if cb.Show != nil && v.Phase != "stopping" {
 			cb.Show()
 		}
-	case CmdPause:
+	case CmdPause, CmdPauseHalf, CmdPauseHour, CmdPauseTomorrow:
 		if cb.Pause != nil && v.Phase == "recording" {
-			cb.Pause(v.CaptureRev)
+			cb.Pause(v.CaptureRev, pauseFor[id])
 		}
 	case CmdResume:
 		if cb.Resume != nil && v.Phase == "paused" {
@@ -111,75 +121,101 @@ func retryDelay(attempt int) time.Duration {
 
 // Label is the short state text used by the tooltip and the status window.
 func Label(v View) string {
-	switch v.Phase {
-	case "recording":
-		return "正在记录"
-	case "paused":
-		if v.Unclean {
-			return "已暂停（上次未能确认正常结束，确认后可以继续记录）"
-		}
-		return "已暂停"
-	case "consent_needed":
-		return "尚未开始记录，需要先完成首次设置"
-	case "standby":
-		return "另一个会话占用数据目录，本会话不记录"
-	case "starting", "opening":
-		return "正在启动"
-	case "reconfiguring":
-		return "正在应用设置"
-	case "source_retry":
-		return "采集暂时中断，正在重试"
-	case "source_error":
-		return "采集已停止，可重试"
-	case "storage_error":
-		if v.Code == "close_failed" {
-			return "无法确认数据库已关闭，请退出后重新启动"
-		}
-		if v.Code == "datadir" || v.Code == "lock" {
-			return "无法安全访问数据文件，记录已停止。请检查路径、所有者和权限"
-		}
-		return "保存出错，记录已停止，可重试"
-	case "recovery_needed":
-		return "数据库需要恢复，记录已停止"
-	case "config_error":
-		return "设置有误，记录已停止"
-	case "stopping":
-		switch v.Stop {
-		case "reads":
-			return "正在退出：结束读取"
-		case "saving":
-			return "正在退出：保存最后的记录"
-		case "releasing":
-			return "已停止记录，正在等待系统组件释放"
-		case "failed":
-			return "正在退出：保存失败，最后的记录可能没有保存"
-		}
-		return "正在退出"
+	if v.Phase == "paused" {
+		return pausedText(v.Resumes, v.Language)
+	}
+	if t, ok := label(v); ok {
+		return t.In(v.Language)
 	}
 	return v.Phase
 }
 
+func label(v View) (lang.Text, bool) {
+	switch v.Phase {
+	case "recording":
+		return labelRecording, true
+	case "consent_needed":
+		return labelConsent, true
+	case "standby":
+		return labelStandby, true
+	case "starting", "opening":
+		return labelStarting, true
+	case "reconfiguring":
+		return labelApplying, true
+	case "source_retry":
+		return labelSourceRetry, true
+	case "source_error":
+		return labelSourceError, true
+	case "storage_error":
+		if v.Code == "close_failed" {
+			return labelCloseFailed, true
+		}
+		if v.Code == "datadir" || v.Code == "lock" {
+			return labelDataDir, true
+		}
+		return labelStorage, true
+	case "recovery_needed":
+		return labelRecovery, true
+	case "config_error":
+		return labelConfig, true
+	case "stopping":
+		switch v.Stop {
+		case "reads":
+			return labelEndingReads, true
+		case "saving":
+			return labelEndingSaving, true
+		case "releasing":
+			return labelReleasing, true
+		case "failed":
+			return labelEndingFailed, true
+		}
+		return labelStopping, true
+	}
+	return lang.Text{}, false
+}
+
+// pausedText says that recording is paused and, if it will, when it goes on.
+func pausedText(resumes string, l lang.Lang) string {
+	switch {
+	case resumes == "":
+		return labelPaused.In(l)
+	case strings.Contains(resumes, ":"):
+		return pausedUntilTime.Format(l, resumes)
+	}
+	return pausedUntilDay.Format(l, resumes)
+}
+
 // Tooltip is at most 127 UTF-16 units.
 func Tooltip(v View) string {
+	l := v.Language
 	s := "OhMyTai · " + Label(v)
+	if v.Today != "" {
+		s += tipToday.In(l) + v.Today
+	}
 	if v.WriteBad {
-		s += " · 保存有异常"
+		s += tipWrite.In(l)
 	}
 	if v.IPCFailed {
-		s += " · 本机通信异常"
+		s += tipIPC.In(l)
 	}
 	if v.ReadStalled {
-		s += " · 读取卡住"
+		s += tipRead.In(l)
 	}
 	if v.SettingsBad {
-		s += " · 设置未保存"
+		s += tipSettings.In(l)
 	}
 	if v.AutoMismatch {
-		s += " · 请检查登录启动项"
+		s += tipAutostart.In(l)
+	}
+	// In characters: a Chinese one may take two of the units, an English
+	// text takes one each.
+	most := 60
+	if l == lang.EN {
+		most = 127
 	}
 	r := []rune(s)
-	if len(r) > 60 {
-		r = append(r[:59], '…')
+	if len(r) > most {
+		r = append(r[:most-1], '…')
 	}
 	return string(r)
 }
@@ -195,35 +231,48 @@ const (
 	CmdKill
 	CmdDownload
 	CmdClose
+	CmdPauseHalf
+	CmdPauseHour
+	CmdPauseTomorrow
 )
+
+// pauseFor is how long each pausing command pauses; CmdPause: until ended.
+var pauseFor = map[int]string{CmdPauseHalf: "30m", CmdPauseHour: "1h", CmdPauseTomorrow: "tomorrow"}
 
 // Item is one menu entry or status window button.
 type Item struct {
 	ID      int
 	Text    string
 	Enabled bool
+	Sub     []Item // a submenu, instead of a command
 }
 
 // MenuItems is the tray menu for v. "开始记录…" only opens the consent page.
 func MenuItems(v View) []Item {
 	var out []Item
-	open := "打开 OhMyTai"
+	l := v.Language
+	open := doOpen.In(l)
 	if v.Phase == "consent_needed" {
-		open = "开始记录…"
+		open = doStart.In(l)
 	}
-	out = append(out, Item{CmdOpen, open, v.Phase != "stopping"})
+	out = append(out, Item{ID: CmdOpen, Text: open, Enabled: v.Phase != "stopping"})
 	switch v.Phase {
 	case "recording":
-		out = append(out, Item{CmdPause, "暂停记录", true})
+		out = append(out, Item{Text: doPause.In(l), Enabled: true, Sub: []Item{
+			{ID: CmdPauseHalf, Text: forHalf.In(l), Enabled: true},
+			{ID: CmdPauseHour, Text: forHour.In(l), Enabled: true},
+			{ID: CmdPauseTomorrow, Text: forMorrow.In(l), Enabled: true},
+			{ID: CmdPause, Text: forGood.In(l), Enabled: true},
+		}})
 	case "paused":
-		out = append(out, Item{CmdResume, "继续记录", true})
+		out = append(out, Item{ID: CmdResume, Text: doResume.In(l), Enabled: true})
 	}
 	if retryable(v) {
-		out = append(out, Item{CmdRetry, "重试", true})
+		out = append(out, Item{ID: CmdRetry, Text: doRetry.In(l), Enabled: true})
 	}
-	out = append(out, Item{CmdStatus, "状态…", true})
-	out = append(out, Item{0, "", false})
-	out = append(out, Item{CmdExit, "退出 OhMyTai", v.Phase != "stopping"})
+	out = append(out, Item{ID: CmdStatus, Text: doStatus.In(l), Enabled: true})
+	out = append(out, Item{})
+	out = append(out, Item{ID: CmdExit, Text: doQuit.In(l), Enabled: v.Phase != "stopping"})
 	return out
 }
 
@@ -241,97 +290,138 @@ func retryable(v View) bool {
 // when the tray is unavailable (the page never offers exit).
 func StatusButtons(v View, trayOK bool) []Item {
 	var out []Item
+	l := v.Language
 	switch v.Phase {
 	case "recording":
-		out = append(out, Item{CmdPause, "暂停记录", true})
+		out = append(out, Item{ID: CmdPause, Text: doPause.In(l), Enabled: true})
 	case "paused":
-		out = append(out, Item{CmdResume, "继续记录", true})
+		out = append(out, Item{ID: CmdResume, Text: doResume.In(l), Enabled: true})
 	}
 	if retryable(v) {
-		out = append(out, Item{CmdRetry, "重试", true})
+		out = append(out, Item{ID: CmdRetry, Text: doRetry.In(l), Enabled: true})
 	}
 	if v.UIStuck && v.UIKillID != 0 {
-		out = append(out, Item{CmdKill, "结束未响应的窗口", true})
+		out = append(out, Item{ID: CmdKill, Text: doKill.In(l), Enabled: true})
 	}
 	if !v.WebView2OK && !v.WebView2Failed {
-		out = append(out, Item{CmdDownload, "打开 WebView2 下载页", true})
+		out = append(out, Item{ID: CmdDownload, Text: doDownload.In(l), Enabled: true})
 	}
 	if !trayOK {
 		if !v.UIDown && (v.WebView2OK || v.WebView2Failed) && !v.UIStuck && v.Phase != "stopping" {
-			out = append(out, Item{CmdOpen, "打开主窗口", true})
+			out = append(out, Item{ID: CmdOpen, Text: doMain.In(l), Enabled: true})
 		}
-		out = append(out, Item{CmdExit, "退出 OhMyTai", v.Phase != "stopping"})
+		out = append(out, Item{ID: CmdExit, Text: doQuit.In(l), Enabled: v.Phase != "stopping"})
 	}
-	label := "关闭"
+	end := doClose
 	if v.KeepStatus {
-		label = "最小化"
+		end = doMinimize
 	}
-	out = append(out, Item{CmdClose, label, true})
+	out = append(out, Item{ID: CmdClose, Text: end.In(l), Enabled: true})
 	return out
+}
+
+// ButtonWidth is how wide a button of the status window is for its text, in
+// pixels at 96 dpi: a Chinese character takes about twice the room of a Latin
+// one.
+func ButtonWidth(text string) int {
+	each := 8
+	if strings.ContainsFunc(text, func(r rune) bool { return r >= 0x2e80 }) {
+		each = 15
+	}
+	return 24 + each*len([]rune(text))
+}
+
+// Place is where a button of the status window goes, in pixels at 96 dpi.
+type Place struct{ X, Y, W int }
+
+// PlaceButtons puts them below the text, in rows.
+func PlaceButtons(items []Item) []Place {
+	out := make([]Place, len(items))
+	x, y := 16, 226
+	for i, it := range items {
+		w := ButtonWidth(it.Text)
+		if x+w > 450 {
+			x, y = 16, y+38
+		}
+		out[i] = Place{x, y, w}
+		x += w + 8
+	}
+	return out
+}
+
+// StatusHeight is how high the native status window is, in pixels at 96 dpi:
+// room for two rows of buttons, and more by each further one.
+func StatusHeight(places []Place) int {
+	height := 355
+	if n := len(places); n > 0 {
+		height += max(0, places[n-1].Y-264)
+	}
+	return height
 }
 
 // StatusText is the body of the native status window.
 func StatusText(v View) string {
-	s := "当前状态：" + Label(v)
+	l := v.Language
+	s := statusNow.In(l) + Label(v)
 	if v.WebView2Failed {
-		s += "\r\n\r\n无法核验或初始化 WebView2。请检查运行时及应用数据目录的访问权限。"
+		s += "\r\n\r\n" + statusWVFailed.In(l)
 		if v.Phase == "consent_needed" {
-			s += "完成首次设置前不会记录。"
+			s += statusWVNoSetup.In(l)
 		}
 	} else if !v.WebView2OK {
-		s += "\r\n\r\n未检测到 Microsoft Edge WebView2 运行时，无法打开主窗口。"
+		s += "\r\n\r\n" + statusWVMissing.In(l)
 		if v.Phase == "consent_needed" {
-			s += "需安装 WebView2 才能完成首次设置，在此之前不会记录。"
+			s += statusWVNeeded.In(l)
 		}
 	}
 	if v.UIStuck {
-		s += "\r\n\r\n现有窗口没有响应。"
+		s += "\r\n\r\n" + statusStuck.In(l)
 		if v.UIKillID != 0 {
-			s += "结束该窗口不会影响已保存的记录。"
+			s += statusCanClose.In(l)
 		} else {
-			s += "尚未确认窗口归属，请等待重新连接。"
+			s += statusUnowned.In(l)
 		}
 	}
 	if v.IPCFailed {
-		s += "\r\n本机通信异常，请退出后重新启动。"
+		s += "\r\n" + statusIPC.In(l)
 	}
 	if v.KeepStatus {
-		s += "\r\n托盘与重复启动入口暂不可用。关闭本窗口会将它最小化到任务栏。"
+		s += "\r\n" + statusNoTray.In(l)
 	}
 	if v.SettingsBad {
-		s += "\r\n设置尚未保存，稍后重试。"
+		s += "\r\n" + statusUnsaved.In(l)
 	}
 	if v.AutoMismatch {
-		s += "\r\n请核对 Windows 登录启动项。"
+		s += "\r\n" + statusAutostart.In(l)
 	}
 	if v.RecoveryNotice != "" {
 		s += "\r\n" + v.RecoveryNotice
 	}
 	if v.WriteState == "verifying" {
-		s += "\r\n正在核验写入结果。"
+		s += "\r\n" + statusVerifying.In(l)
 	}
 	if v.WriteState == "failed" {
-		s += "\r\n写入失败，请保留数据文件。"
+		s += "\r\n" + statusFailed.In(l)
 	}
 	if v.WriteFull {
-		s += "\r\n待写缓冲区已满。"
+		s += "\r\n" + statusBufferFull.In(l)
 	} else if v.WriteNear {
-		s += "\r\n待写缓冲区即将填满。"
+		s += "\r\n" + statusBufferNear.In(l)
 	}
 	if v.WriteClass == "full" {
-		s += "\r\n磁盘空间不足。"
+		s += "\r\n" + statusDiskFull.In(l)
 	}
 	if v.WriteDelayed {
-		s += "\r\n保存已延迟至少 30 秒。"
+		s += "\r\n" + statusDelayed.In(l)
 	}
 	if v.Lost > 0 {
-		s += fmt.Sprintf("\r\n本次运行已确认丢失 %d 秒。", v.Lost)
+		s += "\r\n" + statusLost.Format(l, v.Lost)
 	}
 	if v.Unconfirmed > 0 {
-		s += fmt.Sprintf("\r\n本次运行有 %d 秒尚未确认是否保存。", v.Unconfirmed)
+		s += "\r\n" + statusPending.Format(l, v.Unconfirmed)
 	}
 	if v.ReadStalled {
-		s += "\r\n\r\n读取卡住，记录可能受影响。"
+		s += "\r\n\r\n" + statusReadStall.In(l)
 	}
 	return s
 }

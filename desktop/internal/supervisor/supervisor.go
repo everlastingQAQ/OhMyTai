@@ -14,7 +14,9 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ohmytai/backend/activity"
@@ -22,6 +24,8 @@ import (
 	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/appid"
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/lang"
+	"ohmytai/desktop/internal/pause"
 	"ohmytai/desktop/internal/settings"
 	"ohmytai/desktop/internal/zone"
 )
@@ -79,13 +83,37 @@ type Deps struct {
 	CheckStorage      func() error // under the lock before loading state or opening a database
 	Lock              func() (release func() error, err error)
 	Settings          *settings.Store
-	State             settings.State
-	Open              func(path string, rules activity.Rules) (*activity.Store, error)
-	Start             func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error)
-	Zone              *zone.Provider
-	Now               func() time.Time
-	Autostart         func(on bool) error
-	ReadAutostart     func() (bool, error)
+	NamesPath         string // empty: names.json beside the settings
+	CorrectionsPath   string // empty: corrections.json beside the settings
+	SuggestionsPath   string // empty: suggestions.json beside the settings
+	// Website names the site in front of a browser, nil where there is no
+	// link to the extension. Loaded is told whenever the files of the data
+	// directory have been read, at the start and after a restore. It must not
+	// block.
+	Website collector.Website
+	Loaded  func()
+	State   settings.State
+	Open    func(path string, rules activity.Rules) (*activity.Store, error)
+	Start   func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error)
+	Zone    *zone.Provider
+	Now     func() time.Time
+	// AfterFunc is time.AfterFunc; stop takes the call back.
+	AfterFunc     func(d time.Duration, f func()) (stop func())
+	Autostart     func(on bool) error
+	ReadAutostart func() (bool, error)
+	// Resume finishes a replacement of the data files that was cut short. It
+	// runs under the lock before any of them is read.
+	Resume func() error
+	// SwapFault fails a step of a two-file save, and NamesWrite and
+	// CorrectionsWrite take the place of the write of one file. Tests only.
+	SwapFault        func(step string) error
+	NamesWrite       func(path string, data []byte) error
+	CorrectionsWrite func(path string, data []byte) error
+	// SuggestionsWrite takes the place of the write of one file. Tests only.
+	SuggestionsWrite func(path string, data []byte) error
+	// Recover brings back a database left with its journal. It runs before
+	// every Open and reports whether it did anything.
+	Recover func(ctx context.Context) (bool, error)
 	// ReadDay defaults to dayview.ReadDayVersioned; tests substitute a slow
 	// or uncancellable read (T-R2).
 	ReadDay func(ctx context.Context, st *activity.Store, date string, loc *time.Location) (dayview.Day, uint64, error)
@@ -100,6 +128,8 @@ type Deps struct {
 	Logf     func(format string, args ...any)
 	Settled  string // "first" or "update" after settling into home
 	T        Timings
+	// Language is the one in force at the start; SetLanguage changes it.
+	Language lang.State
 }
 
 // WriteView is the anonymous write state shown to the user.
@@ -153,8 +183,34 @@ type Status struct {
 	LastLost        int       `json:"lastLost,omitempty"`
 	LastUnconfirmed int       `json:"lastUnconfirmed,omitempty"`
 	Unclean         bool      `json:"unclean"`
-	Settled         string    `json:"settled,omitempty"`
-	StoreGen        uint64    `json:"storeGen"`
+	Held            bool      `json:"held,omitempty"` // paused because a change was not saved
+	// Resumes says when a timed pause ends: "18:03", "明天" or a date. Empty:
+	// the pause, if any, has no end.
+	Resumes string `json:"resumes,omitempty"`
+	// Overdue: a timed pause has passed its end and could not be ended.
+	Overdue  bool   `json:"overdue,omitempty"`
+	EndsLost uint64 `json:"-"` // ends of a pause that could not be written
+	Settled  string `json:"settled,omitempty"`
+	StoreGen uint64 `json:"storeGen"`
+	// Names says what became of names.json when it could not be used
+	// (reset, newer, unread); NamesRev counts its changes.
+	Names    string `json:"names,omitempty"`
+	NamesRev uint64 `json:"namesRev,omitempty"`
+	// Corrections says the same of corrections.json; CorrectionsRev counts its
+	// changes.
+	Corrections    string `json:"corrections,omitempty"`
+	CorrectionsRev uint64 `json:"correctionsRev,omitempty"`
+	// WebsitesRev counts changes of the website settings and of which
+	// browsers are connected.
+	WebsitesRev uint64 `json:"websitesRev,omitempty"`
+	// Recovered: this run brought the database back after an interrupted write.
+	Recovered bool `json:"recovered,omitempty"`
+	// Restorable: recording is stopped on something a backup can be restored
+	// over; the page offers it.
+	Restorable bool `json:"restorable,omitempty"`
+	// Language is the one in force, LanguageChoice what the user set.
+	Language       lang.Lang   `json:"language"`
+	LanguageChoice lang.Choice `json:"languageChoice,omitempty"`
 }
 
 // Result is the final outcome of Run.
@@ -171,6 +227,8 @@ type ReadResult struct {
 	DataRev  uint64      `json:"dataRev"`
 	StoreGen uint64      `json:"storeGen"`
 	Day      dayview.Day `json:"day"`
+	// Corrected are the stretches of the day that were corrected by hand.
+	Corrected []CorrectedPart `json:"corrected,omitempty"`
 }
 
 type event struct {
@@ -186,6 +244,8 @@ type event struct {
 	next            string
 	cmd             func()
 	grant           *pendingGrant
+	recovered       bool
+	done            chan<- error // Exclusive's caller
 }
 
 // Supervisor is the background state machine.
@@ -197,6 +257,9 @@ type Supervisor struct {
 	set             settings.Settings
 	settingsReady   bool // current preparation published a snapshot under the library lock
 	catalog         *registry
+	names           namesState
+	sug             suggestState
+	corr            correctionsState
 	art             *artCache
 	icons           *iconStore
 	prefetch        *iconPrefetcher
@@ -212,6 +275,11 @@ type Supervisor struct {
 	lockHeld        bool
 	storageUnsafe   bool // fail closed while a path check runs or after it fails
 	markerOwned     bool // prior evidence is untouched until prepare succeeds
+	marker          settings.RunMarker
+	holding         bool       // the run marker is, or should be, held (lastrun.go)
+	end             *pause.End // of the timed pause (pause.go); nil: none
+	alarm           func()     // stops the timer set for it
+	reminder        pause.Reminder
 	unclean         bool
 	unsaved         bool
 	stopReq         bool
@@ -234,12 +302,19 @@ type Supervisor struct {
 	finished        chan struct{} // closed when stopSequence has returned
 
 	events chan event
+	words  atomic.Uint32 // the language in force (language.go)
 }
 
 // New prepares a supervisor. Run starts it.
 func New(d Deps) *Supervisor {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.AfterFunc == nil {
+		d.AfterFunc = func(d time.Duration, f func()) func() {
+			t := time.AfterFunc(d, f)
+			return func() { t.Stop() }
+		}
 	}
 	if d.ReadDay == nil {
 		d.ReadDay = dayview.ReadDayVersioned
@@ -262,7 +337,7 @@ func New(d Deps) *Supervisor {
 		art = newArtCache(d.ReadArtwork)
 	}
 	s := &Supervisor{
-		d:           d,
+		d:           guarded(d),
 		art:         art,
 		icons:       newIconStore(d.IconsDir, d.UserSID, d.IconMaxFiles, d.IconRefreshAge, d.Now),
 		discoveries: make(chan struct{}, 1),
@@ -280,6 +355,8 @@ func New(d Deps) *Supervisor {
 		s.st.Zone = "fallback"
 	}
 	s.st.StatusRev = 1
+	s.words.Store(uint32(d.Language.Language))
+	s.st.Language, s.st.LanguageChoice = d.Language.Language, d.Language.Choice
 	if d.Zone != nil {
 		d.Zone.OnChange(func(uint64) { s.zoneChanged() })
 	}
@@ -298,7 +375,8 @@ func (s *Supervisor) SetAux(f func(*Status)) {
 	s.mu.Lock()
 	before := s.st
 	f(&s.st)
-	changed := before.Tray != s.st.Tray || before.IPC != s.st.IPC || before.UI != s.st.UI || before.Zone != s.st.Zone
+	changed := before.Tray != s.st.Tray || before.IPC != s.st.IPC || before.UI != s.st.UI || before.Zone != s.st.Zone ||
+		before.WebsitesRev != s.st.WebsitesRev
 	if changed {
 		s.bumpLocked()
 	}
@@ -314,6 +392,9 @@ func (s *Supervisor) update(f func(*Status)) {
 	s.mu.Lock()
 	step := s.st.Stop
 	f(&s.st)
+	if !s.st.Paused {
+		s.st.Resumes = ""
+	}
 	// A command that entered before Stop may still be saving a file. It
 	// can publish counts but must never take the host out of stopping.
 	if s.stopReq && s.st.Phase != Stopping {
@@ -331,6 +412,8 @@ func (s *Supervisor) bumpLocked() {
 	if s.settingsReady {
 		s.st.SettingsRev = s.set.Rev
 	}
+	s.st.Restorable = (s.st.Phase == RecoveryNeed || s.st.Phase == StorageError) && Restorable(s.st.Phase, s.st.Code) &&
+		s.settingsReady && !s.unsaved && !s.closeFailed
 }
 
 func (s *Supervisor) emit(st Status) {
@@ -366,6 +449,7 @@ func (s *Supervisor) Run() Result {
 		case <-s.discoveries:
 			s.flushDiscoveries()
 		case <-s.stopBegan:
+			s.disarm()
 			r := s.stopSequence()
 			close(s.finished)
 			return r
@@ -404,7 +488,7 @@ func (s *Supervisor) Stop() {
 // stop with a 0.5 s read wait and waits at most budget. If the stop has not
 // finished by then it records write_pending or released_pending, best
 // effort, without closing anything early; the run marker stays, so the next
-// start is paused. A later normal finish overwrites that record.
+// start says so. A later normal finish overwrites that record.
 func (s *Supervisor) EndSession(budget time.Duration) {
 	deadline := time.Now().Add(budget)
 	s.mu.Lock()
@@ -439,7 +523,7 @@ func (s *Supervisor) savePending() {
 		return
 	}
 	s.mu.Lock()
-	owned, st := s.lockHeld && s.markerOwned && !s.storageUnsafe, s.st
+	owned, st, held := s.lockHeld && s.markerOwned && !s.storageUnsafe, s.st, s.holding
 	s.mu.Unlock()
 	if !owned {
 		return
@@ -448,7 +532,7 @@ func (s *Supervisor) savePending() {
 	if st.Stop != nil && (*st.Stop == "releasing" || *st.Stop == "closing" || *st.Stop == "done") {
 		reason = "released_pending"
 	}
-	_ = s.d.State.WriteLastExit(s.exitRecord(Result{Code: -1, Reason: reason}, false))
+	_ = s.d.State.WriteLastExit(s.exitRecord(Result{Code: -1, Reason: reason}, held))
 }
 
 // Finished is closed when the stop sequence has fully returned.
@@ -473,6 +557,8 @@ func (s *Supervisor) handle(e event) {
 		s.onClosed(e)
 	case "restarted":
 		s.onRestarted(e)
+	case "swapped":
+		s.onSwapped(e)
 	case "standby-retry":
 		s.mu.Lock()
 		ph := s.st.Phase
@@ -490,6 +576,10 @@ func (s *Supervisor) handle(e event) {
 	case "settings-retry":
 		if s.life.Err() == nil {
 			s.retrySave()
+		}
+	case "pause-check":
+		if s.life.Err() == nil {
+			s.checkPause()
 		}
 	}
 }
@@ -615,6 +705,9 @@ func (s *Supervisor) prepare() (string, error) {
 	if err := s.checkStorage(); err != nil {
 		return "datadir", err
 	}
+	if err := s.resume(); err != nil {
+		return "swap", err
+	}
 	if err := s.life.Err(); err != nil {
 		return "", err
 	}
@@ -626,43 +719,39 @@ func (s *Supervisor) prepare() (string, error) {
 	previous := s.set.Clone()
 	s.mu.Unlock()
 	if restore {
-		if _, err := s.d.Settings.Save(previous); err != nil {
+		if _, err := s.save(previous); err != nil {
 			return "settings_io", err
 		}
 		s.clearUnsaved()
 	}
 	// Read the previous run before touching preferences. Even a clean exit
 	// from a load failure must preserve its marker and last-exit verbatim.
-	last, unclean := s.d.State.Recovery()
+	last := readLastRun(s.d.State)
 	lr, err := s.d.Settings.Load()
 	if err != nil {
 		return "settings_io", err
 	}
-	unclean = unclean || (last == nil && lr.Settings.Consent.Granted)
+	// Consent without any exit record is a run that never finished.
+	unclean := last.unproven || (last.exit == nil && lr.Settings.Consent.Granted)
 	if lr.BadCategories != "" {
 		s.d.Logf("categories file damaged and kept aside; the built-in ones apply")
 	}
 	if err := s.life.Err(); err != nil {
 		return "", err
 	}
-	if err := s.d.State.WriteMarker(settings.RunMarker{Since: s.d.Now().UTC().Format(time.RFC3339)}); err != nil {
-		return "marker", err
+	run, code, err := s.beginRun(last, &lr)
+	if err != nil {
+		return code, err
 	}
-	save := lr.Reset || lr.Created || lr.Invalidated || lr.Migrated
-	if unclean && !lr.Settings.Paused {
-		lr.Settings.Paused = true
-		save = true
-	}
-	if save {
-		saved, err := s.d.Settings.Save(lr.Settings)
-		if err != nil {
-			return "settings_io", err
-		}
-		lr.Settings = saved
-	}
+	s.loadNames()
+	s.loadCorrections()
+	s.loadSuggestions()
+	s.loaded()
 	auto := s.autostartState(lr.Settings.Autostart)
+	end := s.loadEnd(lr.Settings, last.unsaved)
 	s.update(func(st *Status) {
-		s.markerOwned = true
+		s.end, st.Overdue = end, false
+		s.markerOwned, s.marker = true, run.marker
 		s.set = lr.Settings
 		s.settingsReady = true
 		s.unclean = unclean
@@ -670,19 +759,26 @@ func (s *Supervisor) prepare() (string, error) {
 			st.Settings = "reset"
 		}
 		st.AutostartState = auto
-		st.Unclean = unclean
-		if last != nil {
-			reason := last.Reason
+		st.Unclean, st.Held = unclean, run.forced
+		if exit := last.exit; exit != nil {
+			reason := exit.Reason
 			st.LastExit = &reason
-			st.LastLost, st.LastUnconfirmed = last.Lost, last.Unconfirmed
+			st.LastLost, st.LastUnconfirmed = exit.Lost, exit.Unconfirmed
 		}
 		s.applySettingsLocked(st, lr.Settings)
+		st.Resumes = s.resumesLocked()
 	})
 	if stale := disallowedIconKeys(settings.Settings{}, lr.Settings); len(stale) > 0 {
 		s.icons.delete(stale...)
 		s.prefetch.reset()
 	}
 	return "", nil
+}
+
+func (s *Supervisor) loaded() {
+	if s.d.Loaded != nil {
+		s.d.Loaded()
+	}
 }
 
 func (s *Supervisor) applySettingsLocked(st *Status, set settings.Settings) {
@@ -756,6 +852,7 @@ func (s *Supervisor) recordEarliest(gen uint64, at time.Time, has, resolved bool
 // Date boundaries and the first available local day must follow the same
 // location as day.read. Mapping failures leave the old location in effect.
 func (s *Supervisor) zoneChanged() {
+	s.recheck() // a pause until tomorrow ends by the new clock
 	s.mu.Lock()
 	state := "ok"
 	if s.d.Zone.Fallback() {
@@ -808,6 +905,7 @@ func (s *Supervisor) beginOpen(grant *pendingGrant) bool {
 		set.Paused = true // release admission only at the final live check
 	}
 	catalog := newRegistry(set, s.d.Inspect, s.discoveries)
+	catalog.language = s.language
 	if s.prefetch != nil {
 		catalog.onLocate = s.prefetch.enqueue
 	}
@@ -815,6 +913,7 @@ func (s *Supervisor) beginOpen(grant *pendingGrant) bool {
 	s.catalog = catalog
 	s.mu.Unlock()
 	rules, cfg := rulesFor(set), catalog.config(set.Paused)
+	cfg.Website = s.d.Website
 	go func() {
 		e := event{kind: "opened", grant: grant}
 		defer func() { s.post(e) }()
@@ -830,9 +929,22 @@ func (s *Supervisor) beginOpen(grant *pendingGrant) bool {
 			e.err = context.Canceled
 			return
 		}
+		if s.d.Recover != nil {
+			recovered, err := s.d.Recover(s.life)
+			if err != nil {
+				// Only what is in the files says they cannot be read.
+				why := errUnrepaired
+				if errors.Is(err, activity.ErrIncompatible) {
+					why = activity.ErrRecoveryNeeded
+				}
+				e.err = s.asNewer(fmt.Errorf("%w: %w", why, err))
+				return
+			}
+			e.recovered = recovered
+		}
 		st, err := s.d.Open(s.d.DBPath, rules)
 		if err != nil {
-			e.err = err
+			e.err = s.asNewer(err)
 			return
 		}
 		if revoked() {
@@ -892,17 +1004,19 @@ func (s *Supervisor) onOpened(e event) {
 				e.sess.Resume()
 			}
 			s.set = grant.saved
+			s.set.Paused = false // accepted: now it is "record"
 			s.unclean = false
 			s.applySettingsLocked(&s.st, s.set)
 			s.st.Unclean = false
 			s.st.Settings = "ok"
-			s.unsaved = false
 			s.bumpLocked()
 		}
 		s.mu.Unlock()
 		if revoked != nil {
 			stopAdmission(e.sess)
 			s.rollback(grant.saved.Rev)
+		} else {
+			s.saveAccepted()
 		}
 	}
 	s.mu.Lock()
@@ -915,6 +1029,13 @@ func (s *Supervisor) onOpened(e event) {
 	s.mu.Unlock()
 	if e.err != nil {
 		code, phase := openFailure(e.err)
+		// The files a replacement leaves behind are read again from the start.
+		unfinished := errors.Is(e.err, errUnfinished)
+		if unfinished {
+			s.mu.Lock()
+			s.retryFrom = "start"
+			s.mu.Unlock()
+		}
 		if revoked != nil {
 			if errors.Is(e.err, errUnsafeStorage) {
 				s.mu.Lock()
@@ -932,6 +1053,7 @@ func (s *Supervisor) onOpened(e event) {
 		}
 		return
 	}
+	s.correct(e.store) // before anything can read it
 	s.mu.Lock()
 	s.gen++
 	gen := s.gen
@@ -954,6 +1076,7 @@ func (s *Supervisor) onOpened(e event) {
 	}
 	s.update(func(st *Status) {
 		st.StoreGen = gen
+		st.Recovered = st.Recovered || e.recovered
 		st.Paused = paused
 		st.FirstDate = s.firstDateLocked(s.set)
 		st.Phase, st.Code = Recording, ""
@@ -963,9 +1086,23 @@ func (s *Supervisor) onOpened(e event) {
 		st.Write = s.totals.view(collector.WriteState{State: "ok"}, time.Now())
 	})
 	s.watch(gen, e.sess)
+	s.checkPause()
 }
 
 var errUnsafeStorage = errors.New("storage access unverified")
+
+// errUnrepaired: an interrupted database could not be recovered just now, for
+// a reason that is not in its files.
+var errUnrepaired = errors.New("supervisor: recovery could not run")
+
+// asNewer tells a database a later version wrote from a damaged one: it is not
+// to be replaced.
+func (s *Supervisor) asNewer(err error) error {
+	if !errors.Is(err, errUnfinished) && activity.Newer(s.d.DBPath) {
+		return fmt.Errorf("%w: %w", activity.ErrNewer, err)
+	}
+	return err
+}
 
 func isFatalEarliestErr(err error) bool {
 	return errors.Is(err, activity.ErrIncompatible) ||
@@ -993,6 +1130,12 @@ func openFailure(err error) (code, phase string) {
 	switch {
 	case errors.Is(err, errUnsafeStorage):
 		return "datadir", StorageError
+	case errors.Is(err, errUnfinished):
+		return "swap", StorageError
+	case errors.Is(err, activity.ErrNewer):
+		return "newer", RecoveryNeed
+	case errors.Is(err, errUnrepaired):
+		return "repair", RecoveryNeed
 	case errors.Is(err, activity.ErrIncompatible), errors.Is(err, activity.ErrRecoveryNeeded):
 		return "recovery_needed", RecoveryNeed
 	case errors.Is(err, activity.ErrReplaced):
@@ -1081,6 +1224,7 @@ func (s *Supervisor) restartSession() {
 	set := s.set.Clone()
 	s.mu.Unlock()
 	cfg := s.catalog.config(set.Paused)
+	cfg.Website = s.d.Website
 	go func() {
 		var sess *collector.Session
 		err := s.life.Err()
@@ -1121,6 +1265,9 @@ func (s *Supervisor) onRestarted(e event) {
 		})
 	}
 	s.watch(gen, e.sess)
+	if !stopping {
+		s.checkPause()
+	}
 }
 
 // closeAsync stops the current Session (if any), waits Done and all reads,
@@ -1179,6 +1326,8 @@ func (s *Supervisor) onClosed(e event) {
 		setClosedPhase(ConsentNeeded, "")
 	case "reopen":
 		s.beginOpen(nil)
+	case "swap":
+		setClosedPhase(StorageError, "swap")
 	default:
 		code := "write"
 		if errors.Is(e.err, collector.ErrSource) || e.err == nil {

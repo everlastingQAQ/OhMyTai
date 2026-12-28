@@ -5,9 +5,11 @@
 // The bridge replaces only the window process and /wails/runtime.js; the
 // Wails runtime and WebView2 themselves are not exercised here.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
-import { flat, noOverflow, suite, until } from './lab.mjs';
+import { flat, noOverflow, readable, suite, until } from './lab.mjs';
 
 const { scene, run, out } = suite('desktop-e2e');
 
@@ -36,8 +38,8 @@ scene('the first run and the first day', { window: { hold: ['settings.get'] } },
     assert.ok(await act('grant').isDisabled());
     // What the third version of the text tells, in these or in other words.
     const facts = await text('main.consent');
-    for (const fact of [/应用的名字、标识、程序文件名和分类/, /前台用它的起止时间/, /暂停、锁屏、休眠和用了不记录的应用时，只存时长和原因，不存是哪个应用/, /完整路径、窗口标题、网址/, /键入的内容和屏幕画面/, /只算你正在用的前台应用/,
-      /连续5分钟没有操作，这一整段都不算/, /静音的也是/, /只有总时间，没有网站明细/, /无痕窗口也可能计时/, /关掉窗口也会继续记/, /只保存在这台电脑上/, /随时能改/, /不记录的除外/]) assert.match(facts, fact);
+    for (const fact of [/应用的名字、标识、程序文件名和分类/, /前台用它的起止时间/, /按放视频、开会算的时段另做标记/, /暂停、锁屏、休眠和用了不记录的应用时，只存时长和原因，不存是哪个应用/, /完整路径、窗口标题、网址/, /键入的内容和屏幕画面/, /只算你正在用的前台应用/,
+      /连续5分钟没有操作，这一整段都不算/, /在前台放视频时照常算，静音也算/, /腾讯会议、Zoom开会时，只要屏幕保持常亮，也照常算/, /只有总时间，没有网站明细/, /无痕窗口也可能计时/, /关掉窗口也会继续记/, /只保存在这台电脑上/, /随时能改/, /不记录的除外/]) assert.match(facts, fact);
     assert.equal(await p.locator('nav button').count(), 0);
     assert.equal(await text('#rec'), '没有在记录');
     await shot('consent-empty');
@@ -144,6 +146,7 @@ scene('the first run and the first day', { window: { hold: ['settings.get'] } },
 
   await check('T-F7 pause from the page, then a tray change is reflected in the page', async () => {
     await p.click('[data-act=pause]');
+    await p.click('#pause-for [data-for=""]');
     await rec('paused');
     await said('暂停了');
     assert.equal(await text('#rec'), '已暂停继续');
@@ -373,6 +376,8 @@ scene('days before today, from real V2 days (agreed to three days ago)', { host:
     for (const from of ['.rank .row', '.it']) {
       await p.locator(from, { hasText: 'Chat' }).click();
       await p.locator('main.app').waitFor();
+      // The headline counts from the day's total down to the app's for a moment.
+      await p.waitForFunction(() => !document.querySelector('[data-counting]'));
       assert.deepEqual([await text('.self strong'), await text('#total strong'), await texts('.uses .row')], ['Chat', '30分', ['10:30–11:0030分']]);
       assert.match(await text('.which'), /^昨天/);
       if (from === '.it') { await shot('yesterday-app'); await t.readable('an app, yesterday'); await p.goBack(); } else await p.click('[data-act=back]');
@@ -385,6 +390,103 @@ scene('days before today, from real V2 days (agreed to three days ago)', { host:
     for (let i = 0; i < 2; i++) await prev.click();
     await total('没有记录');
     assert.ok(await prev.isDisabled(), 'no day before it was agreed to');
+  });
+});
+
+scene('zooming into a day in the window: every way out leads to the whole day', { host: { consentDays: 3 } }, async ({ p, host, check, ...t }) => {
+  const { texts, total } = t;
+  const now = Math.floor(Date.now() / 1000), today = Math.floor((now + host.zone.off) / DAY) * DAY - host.zone.off, at = (h) => today - DAY + h * 3600;
+  const zoomed = p.locator('.hours.zoomed'), gone = () => zoomed.waitFor({ state: 'detached' });
+  /** From nine to eleven, over the columns of the whole day. */
+  const drag = async () => {
+    const box = await p.locator('.hours[data-axis] [data-plot]').boundingBox(), [from, to] = (await p.locator('.hours[data-axis]').getAttribute('data-axis')).split('-').map(Number);
+    const x = (hour) => box.x + (box.width * (hour * 3600 - from)) / (to - from), y = box.y + box.height / 2;
+    await p.mouse.move(x(9), y);
+    await p.mouse.down();
+    await p.mouse.move(x(11), y, { steps: 5 });
+    await p.mouse.up();
+    await zoomed.waitFor();
+    assert.deepEqual(await texts('.rank .row :is(.name, .len)'), ['Editor', '1小时30分', 'Chat', '30分']);
+  };
+
+  await check('看全天, Esc, Alt with the left arrow, the bar on top', async () => {
+    await host.feed('Editor', 5400, now - at(10.5));
+    await host.feed('Chat', 1800, now - at(11));
+    await host.feed('Editor', 2400);
+    await total('40分');
+    await p.locator('[data-fk=prev]').click();
+    await total('2小时');
+    const url = p.url(), entries = await p.evaluate(() => navigation.currentEntry.index);
+    const whole = async (how) => {
+      await gone();
+      await p.waitForFunction((n) => navigation.currentEntry.index === n, entries);
+      assert.equal(p.url(), url, how);
+    };
+    await drag();
+    await p.click('[data-fk=whole]');
+    await whole('看全天');
+    await drag();
+    await p.keyboard.press('Escape');
+    await whole('Esc');
+    await drag();
+    await p.keyboard.press('Alt+ArrowLeft');
+    await whole('back');
+    // Over another page and home again: the whole day.
+    await drag();
+    await p.click('[data-page=apps]');
+    await p.locator('main.apps').waitFor();
+    await p.click('[data-page=time]');
+    await total('2小时');
+    await gone();
+  });
+
+  await check('看全天 and then 设置 on a busy page: 设置 is shown, and the way back and 周 still work', async () => {
+    const entries = await p.evaluate(() => navigation.currentEntry.index);
+    await drag();
+    const middle = async (sel) => { const b = await p.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    const spots = [await middle('[data-fk=whole]'), await middle('[data-page=settings]')], cdp = await p.context().newCDPSession(p);
+    const busy = p.evaluate(() => { const end = performance.now() + 300; while (performance.now() < end); });
+    await new Promise((r) => setTimeout(r, 50));
+    await Promise.all([busy, ...spots.flatMap(([x, y]) => ['mousePressed', 'mouseReleased'].map((type) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })))]);
+    await cdp.detach();
+    await p.locator('main.settings').waitFor();
+    assert.equal(await p.evaluate(() => navigation.currentEntry.index), entries + 1);
+    await p.keyboard.press('Alt+ArrowLeft');
+    await total('2小时');
+    await gone();
+    await p.click('[data-fk="by:week"]');
+    await p.waitForFunction(() => location.hash.startsWith('#/week') && !document.querySelector('[aria-busy=true]'));
+    await p.click('[data-fk="by:day"]');
+    await total('2小时');
+  });
+
+  await check('应用 left open over midnight stays where it is, and 概览 comes back whole and live', async () => {
+    await drag();
+    // Home, and the same of today, which is what a new day takes over.
+    await p.click('[data-page=time]');
+    await total('40分');
+    await p.locator('.hours[data-axis]').focus();
+    await p.keyboard.press('+');
+    await zoomed.waitFor();
+    await p.click('[data-page=apps]');
+    await p.locator('main.apps').waitFor();
+    const at = () => p.evaluate(() => [navigation.currentEntry.index, location.hash, document.querySelector('main').className]), before = await at();
+    // A day passes by the page's clock, and everything is announced as changed.
+    await p.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 86400e3; });
+    const { epoch, generation } = await host.api('conn');
+    await p.evaluate((ref) => window.gate.push({ kind: 'evt', data: { n: 'resync', ...ref } }), { epoch, generation });
+    await p.waitForTimeout(1000);
+    assert.deepEqual(await at(), before);
+    const cdp = await p.context().newCDPSession(p), box = await p.locator('[data-page=time]').boundingBox(), [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const busy = p.evaluate(() => { const end = performance.now() + 300; while (performance.now() < end); });
+    await new Promise((r) => setTimeout(r, 50));
+    await Promise.all([busy, ...['mousePressed', 'mouseReleased'].map((type) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })),
+      ...['rawKeyDown', 'keyUp'].map((type) => cdp.send('Input.dispatchKeyEvent', { type, key: '2', code: 'Digit2', windowsVirtualKeyCode: 50 }))]);
+    await cdp.detach();
+    await p.locator('main.time').waitFor();
+    await p.waitForFunction(() => !document.querySelector('.hours.zoomed'));
+    await p.click('[data-fk="by:week"]');
+    await p.waitForFunction(() => location.hash.startsWith('#/week'));
   });
 });
 
@@ -411,8 +513,19 @@ scene('weeks, months and years, from the sums of the real background (agreed to 
 
   await check('days.read says of many days what day.read says of each', async () => {
     await host.phase('recording');
-    for (const [at, app, n] of use) assert.notEqual(await host.feed(app, n, Math.floor(Date.now() / 1000) - today - at - n), false, `${app} ${at}`);
-    await until(async () => { const { write } = await host.status(); return !write.pending && write.committed >= use.reduce((n, x) => n + x[2], 0); }, 'all written', 20000);
+    const fed = async (app, at, n) => assert.notEqual(await host.feed(app, n, Math.floor(Date.now() / 1000) - today - at - n), false, `${app} ${at}`);
+    for (const [at, app, n] of use) await fed(app, at, n);
+    // What is observed is written in lots of 15 seconds, cut at the midnights of UTC, and what is left of a lot waits
+    // for what comes next, which in real use never stops coming. So something that is not recorded follows the last use.
+    // How much would be left over otherwise depends on where those midnights fall, that is, on the hour of the run.
+    const [last, , long] = use.at(-1);
+    await fed('Private', last + long, 30);
+    const storedToday = async () => {
+      const { epoch, generation } = await host.api('conn'), ask = async (method, params) => (await host.api('call', { method, params, ref: { epoch, generation } })).result;
+      return (await ask('day.read', { date: date(0), zoneRev: (await ask('zone.get', {})).zoneRev })).day.Snapshot.Unified.TotalSeconds;
+    };
+    // Six seconds are what the totals below are allowed: a second may fall between one use and the next.
+    await until(async () => (await storedToday()) >= used(0, 0) - 6, 'all written', 20000);
     const [days, wrong] = await p.evaluate(async ([from, to]) => {
       const [{ daySum, parseSums }, { parseSnapshot }, { buildDay }, { addDays }] = await Promise.all(['sums', 'contract', 'model', 'time'].map((f) => import(`/data/${f}.js`)));
       const { epoch, generation } = await (await fetch('/bridge/conn')).json(), ref = { epoch, generation };
@@ -444,10 +557,11 @@ scene('weeks, months and years, from the sums of the real background (agreed to 
     }
     assert.match(await text('.tick.this'), new RegExp(`^${here.getUTCMonth() + 1}月`));
     await p.click('[data-fk="by:week"]');
-    // The week before was recorded whole; as far as ours has come it was so much.
-    const diff = used(sinceMonday, 0) - used(sinceMonday + 7, 7), delta = `比上周这时候${diff > 0 ? '多' : '少'}`;
-    assert.equal(await p.locator('.delta').count(), Number(Math.abs(diff) >= 300));
-    if (Math.abs(diff) >= 300) assert.ok((await text('.delta')).startsWith(delta), delta);
+    // The week before was recorded whole; as far as ours has come it was so much. On a Monday that is nothing,
+    // the day a week ago having no use, and then there is nothing to say.
+    const was = used(sinceMonday + 7, 7), diff = used(sinceMonday, 0) - was, delta = `比上周这时候${diff > 0 ? '多' : '少'}`, told = was > 0 && Math.abs(diff) >= 300;
+    assert.equal(await p.locator('.delta').count(), Number(told));
+    if (told) assert.ok((await text('.delta')).startsWith(delta), delta);
     await p.click('[data-fk=prev]');
     await total(say(used(sinceMonday + 7, sinceMonday + 1)));
     const hash = `#/week/${date(7)}`;
@@ -458,9 +572,11 @@ scene('weeks, months and years, from the sums of the real background (agreed to 
       await total(say(used(sinceMonday + 7, sinceMonday + 1)));
       assert.equal(await there(), hash, `back from ${other}`);
     }
-    // One answer held it all; later only today was asked for, and by 应用 the last seven days.
+    // One answer held it all; later only today was asked for. 应用 has its times
+    // from the list of names, which passes over all history by itself.
     const asked = sent.slice(reads).filter((c) => c.method === 'days.read').map((c) => c.params.from);
-    assert.deepEqual([asked.filter((x) => x === date(16)).length, [...new Set(asked)].sort()], [1, [date(16), date(6), date(0)]]);
+    assert.deepEqual([asked.filter((x) => x === date(16)).length, [...new Set(asked)].sort()], [1, [date(16), date(0)]]);
+    assert.ok(sent.slice(reads).some((c) => c.method === 'names.read'));
   });
 
   await check('new use shows by itself and only today is summed up again; a day opens and leads back', async () => {
@@ -559,13 +675,13 @@ scene('the page while new settings are applied', { host: { consentDays: 3 }, win
     await said('不再记录Editor了');
     await open();
     assert.equal(await text('.self [data-act=restore]'), '恢复记录');
-    assert.deepEqual(await p.locator('.self .menu button').allTextContents(), ['改名']);
+    assert.deepEqual(await p.locator('.self .menu button').allTextContents(), ['改名', '合并…']);
     await shot('left-out-page');
     await t.readable('the page of an app that is left out');
     await back.click();
     await said('现在起会记录Editor');
     await back.waitFor({ state: 'detached' });
-    assert.deepEqual(await p.locator('.self .menu button').allTextContents(), ['改名', '不再记录']);
+    assert.deepEqual(await p.locator('.self .menu button').allTextContents(), ['改名', '合并…', '不再记录']);
   });
 
   await check('settings that take long to apply: a word about it after a moment, nothing else moves, then all is as before', async () => {
@@ -696,7 +812,20 @@ scene('new data while someone is in the middle of something', { host: { consentD
     assert.equal(await used(), '13分');
     /** The page asks for the times of the week again when it last did so half a minute ago. */
     const later = () => p.evaluate(() => { const now = Date.now; Date.now = () => now() + 31000; });
-    const fed = async (want) => { await later(); await host.feed('Chat', 60, ago -= 60); await until(async () => (await used()) === want, `${want} in the week, not ${await used()}`); };
+    /** A minute more, stored but for the writer's last few seconds: it writes fifteen at a time. */
+    const stored = async (app) => {
+      const { write } = await host.status(), had = write.committed + write.pending;
+      await host.feed(app, 60, ago -= 60);
+      await until(async () => (await host.status()).write.committed >= had + 46, `the minute of ${app} is stored`);
+    };
+    // A minute is stored in several changes, and the page reads at the first it hears of
+    // once it may: so the minute is stored first, and another change comes after.
+    const fed = async (want) => {
+      await stored('Chat');
+      await later();
+      await stored('Editor');
+      await until(async () => (await used()) === want, `${want} in the week, not ${await used()}`);
+    };
     await chat.locator('select').click();
     assert.equal(await open(), 1);
     await fed('14分');
@@ -715,6 +844,29 @@ scene('new data while someone is in the middle of something', { host: { consentD
     await shot('typing');
     await p.click('[data-fk=save-name]');
     await t.said('改叫编辑了');
+  });
+});
+
+scene('recorded just after the times of 应用 were read', { host: { consentDays: 3 } }, async ({ p, host, check, ...t }) => {
+  await check('it is in them half a minute later, with nothing else happening', async () => {
+    const used = () => t.row('editor.exe').locator('.used').innerText().then(flat);
+    const shows = (want) => until(async () => (await used()) === want, `${want} in the week`);
+    /** Ten minutes of Editor, stored but for the writer's last few seconds. */
+    const stored = async (endAgo) => {
+      const { write } = await host.status(), had = write.committed + write.pending;
+      await host.feed('Editor', 600, endAgo);
+      await until(async () => (await host.status()).write.committed >= had + 586, 'the ten minutes are stored');
+    };
+    await stored(1500);
+    // The page's clock, which the check moves on.
+    await p.clock.install({ time: Date.now() });
+    await t.go('apps');
+    await shows('10分');
+    await stored(100);
+    await p.waitForTimeout(1000); // heard of, and too soon to read again
+    assert.equal(await used(), '10分');
+    await p.clock.fastForward(31000);
+    await shows('20分');
   });
 });
 
@@ -915,10 +1067,12 @@ scene('categories of one’s own', { host: { consentDays: 3 } }, async ({ p, hos
   let own = '';
 
   await check('one made for an app right in its menu: a name that will do, a colour, its place before 其他; all the app was ever used counts as that', async () => {
-    // Never backwards in time; a minute is left for what is fed last.
-    await host.feed('Chat', 1200, DAY + 3600);
+    // Never backwards in time; a minute is left for what is fed last. Not end
+    // to end: a fed run begins a second early by the clock of its own call, and
+    // one second lost would put a share on the other side of its rounding.
+    await host.feed('Chat', 1200, DAY + 3660);
     await host.feed('Editor', 3600, DAY);
-    await host.feed('Editor', 1500, 700);
+    await host.feed('Editor', 1500, 760);
     await host.feed('Chat', 600, 100);
     await total('35分');
     await go('apps');
@@ -962,7 +1116,7 @@ scene('categories of one’s own', { host: { consentDays: 3 } }, async ({ p, hos
     await p.click(`[data-fk="cat:${own}"]`);
     await total('1小时');
     await p.click('[data-fk="by:month"]');
-    assert.deepEqual(await texts('.tabs [aria-pressed=true]').then((x) => x.map((y) => y.replace(/\d+%/, ''))), ['写代码'], 'also in the sums of many days');
+    assert.deepEqual(await texts('.tabs [aria-pressed=true]').then((x) => x.map((y) => y.replace(/<?\d+%/, ''))), ['写代码'], 'also in the sums of many days');
     await p.click('[data-fk="cat:"]');
     await p.click('[data-fk="by:day"]');
     await p.click('[data-fk=now]');
@@ -1043,6 +1197,7 @@ scene('categories of one’s own', { host: { consentDays: 3 } }, async ({ p, hos
     await total('25分');
     await go('apps');
     await tab(own);
+    await t.keepOffers();
     await p.click('[data-fk=edit-cat]');
     await p.click('[data-fk=remove-cat]');
     await said('编程 👩‍💻删掉了，1 个应用没有分类了');
@@ -1117,7 +1272,7 @@ scene('categories of one’s own', { host: { consentDays: 3 } }, async ({ p, hos
     for (let i = 0; i < 4; i++) await p.keyboard.press('Tab');
     assert.equal(await t.focus(), 'put');
     await p.keyboard.press('Enter');
-    await said(/放进读书了$/);
+    await said(/放进读书了撤销$/); // several at once can be taken back too
     assert.equal(await p.locator('#list li').count(), 1);
     assert.equal(kept().list.at(-1).colour, now);
   });
@@ -1201,16 +1356,15 @@ scene('as many categories as there can be, with long names', { host: { settings:
 // ---------- after a crash ----------
 
 scene('after a run that did not end cleanly', { host: { settings: { apps: many.slice(0, 3) }, unclean: true } }, async ({ p, host, check, ...t }) => {
-  await check('it starts paused and says why; 继续 on any page resumes', async () => {
-    await t.rec('paused');
+  await check('it records on and says so, with nothing to press; 知道了 removes the line', async () => {
+    await t.rec('recording');
     await t.banner('unclean').waitFor();
-    assert.match(await t.text('[data-banner=unclean]'), /^上次没有正常结束，现在先暂停着，没问题就点“继续”。/);
+    assert.match(await t.text('[data-banner=unclean]'), /^上次没有正常退出，已自动继续记录。/);
+    assert.equal((await host.status()).paused, false);
     await t.go('apps');
     await t.shot('unclean');
     await t.readable('after a run that did not end cleanly');
-    await p.click('[data-act=pause]');
-    await t.said('继续记录了');
-    await t.rec('recording');
+    await t.banner('unclean').locator('[data-dismiss=unclean]').click();
     await t.banner('unclean').waitFor({ state: 'detached' });
     assert.equal((await host.status()).paused, false);
     assert.equal(await p.locator('#list li').count(), 3);
@@ -1218,12 +1372,12 @@ scene('after a run that did not end cleanly', { host: { settings: { apps: many.s
 });
 
 scene('after a run that ended badly', { host: { settings: { apps: many.slice(0, 3) }, lastExit: { code: 11, reason: 'source_failed', lost: 2 } } }, async ({ p, host, check, ...t }) => {
-  await check('one line, 知道了 removes it and survives reload while staying paused; error keeps it', async () => {
-    await t.rec('paused');
+  await check('one line, 知道了 removes it and survives reload while still recording; error keeps it', async () => {
+    await t.rec('recording');
     await t.banner('last').waitFor();
     assert.equal(await p.locator('.banner').count(), 1, 'one event, one line');
     assert.equal(await t.banner('unclean').count(), 0);
-    assert.match(await t.text('[data-banner=last]'), /上次运行时记录中断过.*确认丢了2秒.*现在先暂停着，没问题就点“继续”。/);
+    assert.match(await t.text('[data-banner=last]'), /上次运行时记录中断过.*确认丢了2秒.*已自动继续记录。/);
     await t.size(720, 560);
     await noOverflow(p);
     await t.shot('bad-run-720');
@@ -1240,7 +1394,7 @@ scene('after a run that ended badly', { host: { settings: { apps: many.slice(0, 
     await btn.click();
     await t.said('没关掉，再点一次试试');
     assert.equal(await t.banner('last').count(), 1);
-    assert.equal((await host.status()).paused, true);
+    assert.equal((await host.status()).paused, false);
     assert.equal((await host.status()).lastExit, 'source_failed');
     await p.unroute('**/bridge/call');
 
@@ -1261,14 +1415,14 @@ scene('after a run that ended badly', { host: { settings: { apps: many.slice(0, 
     await p.mouse.up();
     await t.banner('last').waitFor({ state: 'detached' });
     assert.equal(await t.focus(), 'nav:time', 'focus returns to current page button in top bar');
-    assert.equal((await host.status()).paused, true, 'closing never resumes recording');
+    assert.equal((await host.status()).paused, false, 'closing leaves recording as it is');
 
-    // Reload: still gone from the background, still paused.
+    // Reload: still gone from the background, still recording.
     await p.reload();
-    await t.rec('paused');
+    await t.rec('recording');
     await p.locator('main.time').waitFor();
     assert.equal(await t.banner('last').count(), 0);
-    assert.equal((await host.status()).paused, true);
+    assert.equal((await host.status()).paused, false);
 
     // Ongoing notice has no 知道了 button.
     const [cur2, conn2] = await Promise.all([host.status(), host.api('conn')]);
@@ -1517,15 +1671,483 @@ scene('外观: when the window is light and when dark, and in which colours', { 
     }
     await t.readable('the sliders in a narrow window');
   });
+
+  await check('傍晚: the light before sunset at any hour, in the colours of the day, and so when opened again', async () => {
+    /** The colours of the window as it is, top to foot. */
+    const lies = (el = ':root') => p.evaluate((el) => { const s = getComputedStyle(document.querySelector(el)); return ['--top', '--middle', '--foot'].map((x) => s.getPropertyValue(x)); }, el);
+    const rows = () => p.locator('.looks header .seg button').evaluateAll((xs) => new Set(xs.map((x) => `${x.offsetTop} ${x.offsetHeight}`)).size);
+    const DUSK = ['#b8b6e0', '#dbc9dc', '#f2dfde'];
+    await size(1280, 800);
+    for (const theme of ['day', 'night']) await press(`tint:${theme}-0`);
+    await press('look:day');
+    await is('light', LAKE);
+    const noon = await lies();
+    assert.deepEqual(await p.locator('.looks header .seg button').allTextContents(), ['跟天色', '跟系统', '白天', '傍晚', '夜里']);
+    await shot('look-day-1280');
+    await press('look:dusk');
+    await is('light', LAKE);
+    assert.deepEqual(await lies(), DUSK);
+    assert.ok(noon.every((c, i) => c !== DUSK[i]), `${noon}`);
+    assert.deepEqual([await pressed(), await idle(), await mini('day'), await lies('.mini')], [['look:dusk', 'tint:day-0', 'tint:night-0'], [false, true], [false, LAKE], DUSK]);
+    assert.equal(await p.locator('.mini b').first().textContent(), '傍晚');
+    await until(async () => (await address()) === 'dusk.222-100.222-100', 'kept');
+    const saved = await host.api('saved-look');
+    assert.deepEqual([saved.mode, saved.day.pane, saved.night.pane.slice(0, 1)], ['dusk', DUSK[1], '#'], 'the window has the page’s colour before the page is there');
+    assert.deepEqual((await told()).at(-1), [DUSK[0], false], 'and the title bar that of its top');
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await p.waitForTimeout(100);
+    assert.deepEqual(await lies(), DUSK, 'whatever Windows has');
+    await p.emulateMedia({ colorScheme: null });
+    assert.equal(await rows(), 1);
+    await shot('look-dusk-1280');
+
+    // Started again the window process opens the page at what it kept (desktop/internal/ui/look.go).
+    await p.goto(`${host.origin}/desktop.html?look=${[saved.mode, ...[saved.day, saved.night].map((x) => `${x.hue}-${x.rich}`)].join('.')}`);
+    await t.total('25分');
+    assert.deepEqual([await lies(), (await now())[0]], [DUSK, 'light']);
+    await readable(p, '概览 in the dusk');
+    await go('apps');
+    await readable(p, '应用 in the dusk');
+    await go('settings');
+    assert.deepEqual(await pressed(), ['look:dusk', 'tint:day-0', 'tint:night-0'], 'as it was left');
+    // Not t.readable, which turns the window dark too: the dusk never is. The card
+    // of the night is faded on purpose while it is idle, as it is beside 白天, so it
+    // is read here as it is under the pointer.
+    for (let i = 0; i < 8; i++) {
+      await press(`tint:day-${i}`);
+      await p.hover('.theme.idle');
+      await readable(p, `设置 in the dusk, colour ${i}`);
+    }
+    await press('tint:day-0');
+    await size(720, 560);
+    await noOverflow(p);
+    assert.equal(await rows(), 1, 'the five in one row in the narrowest window');
+    await shot('look-dusk-720');
+  });
+
+  await check('what failed can be read in the dusk wherever it has scrolled to, and by the sky near sunset', async () => {
+    const line = p.locator('.data-say.bad');
+    /** A backup into the data's own directory is refused; the line that says so, at rest and near the top. */
+    const refused = async (look, where, picture) => {
+      await size(1280, 800);
+      await p.goto(`${host.origin}/desktop.html?look=${look}`);
+      await p.locator('main:not([data-wait])').waitFor();
+      await go('settings');
+      await host.api('choose', join(host.data, 'inside.otbak'));
+      await press('data:backup');
+      await line.waitFor();
+      assert.equal((await now())[0], 'light');
+      if (picture) await shot(picture);
+      // The card of the night is faded on purpose while it is idle, and not what is asked about here.
+      await p.evaluate(() => document.querySelector('.theme.idle')?.classList.remove('idle'));
+      await readable(p, `${where}, at rest`);
+      await size(720, 560);
+      for (const y of [4, 100]) {
+        await line.evaluate((e, y) => { document.querySelector('#root').scrollTop += e.getBoundingClientRect().y - y; }, y);
+        assert.ok(Math.abs((await line.boundingBox()).y - y) < 3, 'scrolled there');
+        await readable(p, `${where}, ${y} below the top`);
+      }
+    };
+    // Lake blue, and the tints whose sky is darkest or furthest off.
+    for (const tint of ['222-100', '51-150', '354-150', '147-150', '0-0']) await refused(`dusk.${tint}.222-100`, `the dusk in ${tint}`, tint === '222-100' && 'refused-dusk');
+    // By the sky on an afternoon of midwinter, when the sun sets just before five.
+    for (const [hour, minute] of [[16, 10], [16, 35], [16, 56]]) {
+      await p.clock.setFixedTime(await p.evaluate(([h, m]) => new Date(2026, 11, 22, h, m).getTime(), [hour, minute]));
+      for (const tint of ['222-100', '51-150']) await refused(`sky.${tint}.222-100`, `by the sky at ${hour}:${minute} in ${tint}`);
+    }
+  });
+});
+
+// ---------- the records themselves ----------
+
+scene('备份、恢复和导出 (agreed to three days ago)', { host: { consentDays: 3 } }, async ({ p, host, check, ...t }) => {
+  const { text, total, go, shot, size } = t, press = (key) => p.click(`[data-fk="${key}"]`);
+  const now = Math.floor(Date.now() / 1000), today = Math.floor((now + host.zone.off) / DAY) * DAY - host.zone.off, at = (h) => today - DAY + h * 3600;
+  const date = (back) => new Date((today - back * DAY + host.zone.off) * 1000).toISOString().slice(0, 10);
+  /** As the dialogs say a date. */
+  const say = (d) => `${d.slice(0, 4)}年${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
+  const mine = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-mine-')), file = (name) => join(mine, name), choose = (path) => host.api('choose', path);
+  const told = (words) => p.locator('.data-say', { hasText: words }).waitFor();
+  const idle = () => until(async () => (await p.locator('.data .sets button:enabled').count()) === 3, 'ready for another');
+  const csv = (path) => readFileSync(path, 'utf8').split('\r\n').filter(Boolean).map((line) => line.split(','));
+  /** What the views are made of, as the background answers it: the snapshot of each day. */
+  const views = (days) => p.evaluate(async (days) => {
+    const { epoch, generation } = await (await fetch('/bridge/conn')).json(), ref = { epoch, generation };
+    const ask = async (method, params) => (await (await fetch('/bridge/call', { method: 'POST', body: JSON.stringify({ ref, method, params }) })).json()).result;
+    const { zoneRev } = await ask('zone.get', {}), out = [];
+    for (const d of days) out.push({ date: d, ...(await ask('day.read', { date: d, zoneRev })).day.Snapshot });
+    return out;
+  }, days);
+  /** Both lights, as pictures. */
+  const both = async (name) => { for (const look of ['light', 'dark']) { await t.turn(look); await readable(p, `${name}, ${look}`); await shot(`${name}-${look}`); } };
+  let kept;
+
+  await check('设置 has the three of them, says that the files hold records, and does nothing until a file is picked', async () => {
+    await host.feed('Editor', 5400, now - at(10.5));
+    await host.feed('Chat', 1800, now - at(11.5));
+    await host.feed('Editor', 2400, 1200);
+    await total('40分');
+    await go('settings');
+    await p.locator('.data').waitFor();
+    await idle();
+    assert.match(await text('.data'), /^数据备份全部数据备份…从备份恢复恢复…导出CSV表格导出…备份和表格里有使用记录$/);
+    await both('data');
+    await size(720, 560);
+    await noOverflow(p);
+    await size(1280, 860);
+    await press('data:backup');
+    await idle();
+    assert.equal(await p.locator('.data-say').isVisible(), false, 'nothing was picked, nothing is said');
+    assert.equal(await p.locator('.data progress').isVisible(), false);
+  });
+
+  await check('one file holds it all; not in the app’s own directory', async () => {
+    await choose(join(host.data, 'inside.otbak'));
+    await press('data:backup');
+    await told('备份失败：请放到 OhMyTai 数据目录以外的地方');
+    await shot('refused');
+    assert.equal(existsSync(join(host.data, 'inside.otbak')), false);
+    // A look to be restored along with the rest.
+    await press('look:day');
+    await until(async () => existsSync(join(host.data, 'look.json')), 'the look is kept');
+    await idle();
+    await choose(file('mine.otbak'));
+    await press('data:backup');
+    await told('备份好了');
+    kept = readFileSync(file('mine.otbak'));
+    assert.equal(kept.subarray(0, 2).toString(), 'PK');
+    await shot('backed-up');
+    // The keyboard is back where it was, not lost with the button that waited.
+    assert.equal(await t.focus(), 'data:backup');
+    await press('look:sky');
+  });
+
+  await check('a CSV of the days asked for: by app and day, or every stretch, with the time zone in each row', async () => {
+    await idle();
+    await press('data:export');
+    const box = p.locator('dialog.export'), range = () => text('dialog .data-range');
+    await box.waitFor();
+    assert.equal(await range(), `${say(date(29))}至${date(29).slice(0, 4) === date(0).slice(0, 4) ? say(date(0)).slice(5) : say(date(0))}`);
+    assert.equal(await box.locator('.cal').isVisible(), false);
+    assert.match(await text('dialog'), /时区(Etc\/\S*?)?UTC[+-]\d\d:00/);
+    await press('data:daily');
+    await press('data:all');
+    await choose(file('daily.csv'));
+    await box.locator('[data-fk="data:go"]').click();
+    await told('导出好了');
+    assert.equal(readFileSync(file('daily.csv')).subarray(0, 3).toString('hex'), 'efbbbf', 'Excel reads it as UTF-8');
+    const rows = csv(file('daily.csv'));
+    assert.deepEqual(rows[0], ['\ufeff日期', '应用', '分类', '秒', '时区', '网站']);
+    // To the second what the views are made of.
+    assert.deepEqual(rows.slice(1).map((r) => [r[0], r[1], Number(r[3])]), (await views([date(1), date(0)])).flatMap((v) => v.AppsRanking.map((u) => [v.date, u.Name, u.Seconds])));
+    assert.deepEqual(rows.slice(1).map((r) => r.slice(0, 3)), [[date(1), 'Editor', '工作'], [date(1), 'Chat', '沟通'], [date(0), 'Editor', '工作']]);
+    assert.ok(rows.slice(1).every((r) => /^(Etc\/\S+ )?UTC[+-]\d\d:00$/.test(r[4])), rows[1][4]);
+    assert.ok(rows.slice(1).every((r) => r[5] === ''), 'no website where none are recorded');
+
+    await idle();
+    await press('data:export');
+    await press('data:custom');
+    await box.locator('.cal').waitFor();
+    // The first click begins a stretch of days, the second ends it; here yesterday alone.
+    if (date(1).slice(0, 7) !== date(0).slice(0, 7)) await press('cal:month-before');
+    await p.click(`[data-day="${date(1)}"]`);
+    await p.click(`[data-day="${date(1)}"]`);
+    assert.equal(await range(), say(date(1)));
+    assert.equal(await p.locator('.cal .days [aria-pressed=true]').count(), 1);
+    await both('export');
+    await size(720, 560);
+    await noOverflow(p);
+    assert.ok((await box.boundingBox()).y >= 0 && await box.locator('[data-fk="data:go"]').isVisible());
+    await size(1280, 860);
+    await choose(file('stretches.csv'));
+    await box.locator('[data-fk="data:go"]').click();
+    await told('导出好了');
+    const lines = csv(file('stretches.csv'));
+    assert.deepEqual(lines[0], ['\ufeff日期', '开始', '结束', '应用', '分类', '秒', '时区', '网站']);
+    const [seen] = await views([date(1)]), clock = (s) => s.slice(11, 19);
+    assert.deepEqual(lines.slice(1).map((r) => [r[0], r[1], r[2], r[3], Number(r[5])]), seen.Unified.Timeline.map((x) => [date(1), clock(x.Start), clock(x.End), x.App, (Date.parse(x.End) - Date.parse(x.Start)) / 1000]));
+    assert.deepEqual(lines.slice(1).map((r) => r.slice(3, 5)), [['Editor', '工作'], ['Chat', '沟通']]);
+  });
+
+  await check('what is no backup is refused, and a backup is asked about before it replaces anything', async () => {
+    await idle();
+    writeFileSync(file('notes.otbak'), 'not one of these');
+    await choose(file('notes.otbak'));
+    await press('data:restore');
+    await told('打开备份失败：这不是 OhMyTai 的备份');
+    writeFileSync(file('cut.otbak'), kept.subarray(0, kept.length - 40));
+    await choose(file('cut.otbak'));
+    await press('data:restore');
+    await told('打开备份失败：');
+    assert.equal(await p.locator('dialog').count(), 0);
+    // Meanwhile more is recorded and recording is paused.
+    await idle();
+    await host.feed('Chat', 600);
+    await go('time');
+    await total('50分');
+    await go('settings');
+    await host.api('tray-pause', {});
+    await host.phase('paused');
+    await idle();
+    await choose(file('mine.otbak'));
+    await press('data:restore');
+    const box = p.locator('dialog.restore');
+    await box.waitFor();
+    assert.match(await text('dialog'), new RegExp(`^用备份替换现在的数据？备份时间\\d+年\\d+月\\d+日\\d\\d:\\d\\d记录日期${say(date(1))}至.*现在的数据会先自动备份。取消替换$`));
+    // Said on the clock the dates are on: the background's zone, not the browser's.
+    const [, hh, mm] = /备份时间\d+年\d+月\d+日(\d\d):(\d\d)/.exec(await text('dialog'));
+    const ago = ((Math.floor(Date.now() / 1000) + host.zone.off) / 60 - hh * 60 - Number(mm) + 1440) % 1440;
+    assert.ok(ago < 10, `${hh}:${mm} is ${ago} minutes ago`);
+    assert.equal(await t.focus(), 'data:cancel', 'Enter alone replaces nothing');
+    await both('restore');
+    await p.keyboard.press('Escape');
+    await box.waitFor({ state: 'detached' });
+    await until(async () => !existsSync(join(host.data, 'transfer', 'restore')), 'what was unpacked is dropped');
+    assert.equal(await t.focus(), 'data:restore');
+    assert.equal((await host.status()).storeGen, 1);
+    assert.equal(existsSync(join(host.data, 'backups')), false);
+  });
+
+  await check('restored: the old records and look are back, what was paused stays paused, and the replaced data is kept', async () => {
+    await press('look:night');
+    await t.turn('dark');
+    await idle();
+    await choose(file('mine.otbak'));
+    await press('data:restore');
+    await p.locator('dialog.restore [data-fk="data:go"]').click();
+    await told('恢复好了。换下来的数据在数据目录的 backups 里');
+    await host.phase('paused');
+    assert.equal(readdirSync(join(host.data, 'backups')).filter((n) => /^auto-.*\.otbak$/.test(n)).length, 1);
+    // The look in the backup was that of the day.
+    await until(async () => (await p.evaluate(() => document.documentElement.className)) === 'light', 'the look of the backup');
+    assert.equal(await p.locator('[data-fk="look:day"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.evaluate(() => new URLSearchParams(location.search).get('look').split('.')[0]), 'day');
+    await shot('restored');
+    await go('time');
+    await total('40分');
+    await p.locator('#rec[data-state=paused]').waitFor();
+    assert.equal(host.disk().consent.granted, true);
+    assert.equal(host.disk().paused, true);
+  });
+  rmSync(mine, { recursive: true, force: true });
+});
+
+scene('从备份恢复 over data that cannot be read (agreed to three days ago)', { host: { consentDays: 3 } }, async ({ p, host, check, ...t }) => {
+  const { text, total, go, shot, size } = t, press = (key) => p.click(`[data-fk="${key}"]`);
+  const mine = mkdtempSync(join(tmpdir(), 'ohmytai-e2e-mine-')), file = join(mine, 'mine.otbak'), choose = () => host.api('choose', file);
+  const told = (words) => p.locator('.data-say', { hasText: words }).waitFor();
+  const idle = () => until(async () => (await p.locator('.data .sets button:enabled').count()) === 3, 'ready for another');
+  const both = async (name) => { for (const look of ['light', 'dark']) { await t.turn(look); await readable(p, `${name}, ${look}`); await shot(`${name}-${look}`); } };
+  const db = join(host.data, 'ohmytai.db'), box = p.locator('dialog.restore');
+  /** Two records of one moment: recording goes on, but the data no longer verifies. */
+  const change = (sql) => {
+    const d = new DatabaseSync(db);
+    d.exec(sql);
+    d.close();
+  };
+  const spoil = () => change('INSERT INTO spans(start_s,end_s,kind,app,domain,category) SELECT start_s+1, end_s+1, kind, app, domain, category FROM spans WHERE kind IN (1,2,3) LIMIT 1');
+  /** Takes out what spoil put in: the record that begins inside another. */
+  const mend = () => change('DELETE FROM spans WHERE start_s IN (SELECT a.start_s+1 FROM spans a WHERE a.kind IN (1,2,3) AND a.end_s > a.start_s+1)');
+  const aside = () => (existsSync(join(host.data, 'unreadable')) ? readdirSync(join(host.data, 'unreadable')) : []);
+
+  await check('looking healthy, a restore asks again once it finds the data unreadable, and putting that away changes nothing', async () => {
+    await host.feed('Editor', 2400, 1200);
+    await total('40分');
+    await go('settings');
+    await p.locator('.data').waitFor();
+    await idle();
+    await choose();
+    await press('data:backup');
+    await told('备份好了');
+    await host.api('tray-pause', {});
+    await host.phase('paused');
+    await idle();
+    spoil();
+    await choose();
+    await press('data:restore');
+    await box.waitFor();
+    assert.match(await text('dialog'), /现在的数据会先自动备份。取消替换$/);
+    await box.locator('[data-fk="data:go"]').click();
+    await box.locator('p', { hasText: '读不出来' }).waitFor();
+    assert.match(await text('dialog'), /现在的数据读不出来，原始文件会另存一份。取消替换$/);
+    assert.equal(await p.locator('.data-say').isVisible(), false, 'the question says it; nothing has failed');
+    assert.equal(await t.focus(), 'data:cancel');
+    await both('restore-unreadable');
+    await size(720, 560);
+    await noOverflow(p);
+    await size(1280, 860);
+    await p.keyboard.press('Escape');
+    await box.waitFor({ state: 'detached' });
+    await until(async () => !existsSync(join(host.data, 'transfer', 'restore')), 'what was unpacked is dropped');
+    assert.deepEqual(aside(), []);
+    assert.equal((await host.status()).phase, 'paused');
+  });
+
+  await check('confirmed, but the data reads by then: it is backed up as usual and no unreadable folder is named', async () => {
+    await idle();
+    await choose();
+    await press('data:restore');
+    await box.locator('[data-fk="data:go"]').click();
+    await box.locator('p', { hasText: '读不出来' }).waitFor();
+    mend();
+    await box.locator('[data-fk="data:go"]').click();
+    await told('恢复好了。换下来的数据在数据目录的 backups 里');
+    await host.phase('paused');
+    assert.deepEqual(aside(), []);
+    await idle();
+    spoil();
+  });
+
+  await check('confirmed, the old files are kept as they were and the backup takes their place', async () => {
+    await idle();
+    const before = readFileSync(db);
+    await choose();
+    await press('data:restore');
+    await box.locator('[data-fk="data:go"]').click();
+    await box.locator('p', { hasText: '读不出来' }).waitFor();
+    await box.locator('[data-fk="data:go"]').click();
+    await told('恢复好了。原来的文件在数据目录的 unreadable 里');
+    await host.phase('paused');
+    assert.equal(aside().length, 1);
+    assert.deepEqual(readFileSync(join(host.data, 'unreadable', aside()[0], 'ohmytai.db')), before);
+    await go('time');
+    await total('40分');
+  });
+
+  await check('stopped on a database that needs recovery, the page offers the restore and asks again before setting it aside', async () => {
+    spoil();
+    writeFileSync(`${db}-journal`, 'left behind');
+    await host.change({ scope: { mode: 'automatic', accept: 3 } });
+    await host.phase('recovery_needed');
+    await p.locator('[data-phase=recovery_needed] [data-fk="data:rescue"]:enabled').waitFor();
+    assert.match(await text('#app'), /数据库需要恢复.*数据库读不出来。.*重试从备份恢复…/);
+    await both('recovery-needed');
+    const before = readFileSync(db);
+    await choose();
+    await press('data:rescue');
+    await box.waitFor();
+    assert.match(await text('dialog'), /现在的数据会先自动备份。取消替换$/);
+    await box.locator('[data-fk="data:go"]').click();
+    await box.locator('p', { hasText: '读不出来' }).waitFor();
+    assert.match(await text('dialog'), /现在的数据读不出来，原始文件会另存一份。取消替换$/);
+    assert.deepEqual(readFileSync(db), before, 'nothing moved yet');
+    await both('recovery-restore');
+    await box.locator('[data-fk="data:go"]').click();
+    await t.said('恢复好了');
+    await host.phase('paused');
+    assert.equal(existsSync(`${db}-journal`), false);
+    assert.equal(aside().length, 2);
+    assert.ok(aside().some((set) => readFileSync(join(host.data, 'unreadable', set, 'ohmytai.db')).equals(before)));
+    await total('40分');
+    await shot('recovery-restored');
+  });
+
+  await check('stopped because the repair could not run, the page does not call the data unreadable, a restore moves nothing and 重试 brings it back', async () => {
+    // A journal to deal with, and a file where the originals would be set aside.
+    writeFileSync(`${db}-journal`, '');
+    rmSync(join(host.data, 'recovery'), { recursive: true, force: true });
+    writeFileSync(join(host.data, 'recovery'), '');
+    await host.change({ scope: { mode: 'automatic', accept: 3 } });
+    await host.phase('recovery_needed');
+    await p.locator('[data-phase=recovery_needed] [data-fk="data:rescue"]:enabled').waitFor();
+    assert.match(await text('#app'), /数据库需要恢复.*数据库暂时没能修好，请重试。.*重试从备份恢复…/);
+    assert.doesNotMatch(await text('#app'), /读不出来|恢复好了/);
+    await p.locator('.toast.show').waitFor({ state: 'detached' });
+    await both('recovery-failed');
+    const before = readFileSync(db), sets = aside().length;
+    await choose();
+    await press('data:rescue');
+    await box.locator('[data-fk="data:go"]').click();
+    await told('恢复失败');
+    await host.phase('recovery_needed');
+    assert.equal(await box.count(), 0, 'nothing to say yes to');
+    assert.deepEqual(readFileSync(db), before);
+    assert.equal(aside().length, sets);
+    rmSync(join(host.data, 'recovery'));
+    await p.locator('[data-fk="d-retry"]').click();
+    await host.phase('paused');
+    assert.equal(existsSync(`${db}-journal`), false);
+    await total('40分');
+  });
+  rmSync(mine, { recursive: true, force: true });
+});
+
+// ---------- the language ----------
+
+scene('语言 in 设置', { host: { consentDays: 3 } }, async ({ p, host, check, ...t }) => {
+  const choice = (id) => p.locator(`[data-language="${id}"]`), pressed = () => p.locator('[data-language][aria-pressed=true]').getAttribute('data-language');
+  const tabs = () => p.locator('[data-dact=tab] > span[title]').allInnerTexts();
+
+  await check('it follows Windows; another is taken at once, the focus stays, and recording goes on', async () => {
+    await t.go('settings');
+    assert.equal(await pressed(), 'system');
+    const before = await host.status();
+    assert.deepEqual([before.language, before.languageChoice], ['zh', 'system']);
+    await choice('en').click();
+    await p.locator('[data-language=en][aria-pressed=true]').waitFor();
+    assert.equal(await p.evaluate(() => document.documentElement.lang), 'en');
+    assert.equal(await t.focus(), 'language:en');
+    assert.match(await p.url(), /[?&]lang=en/);
+    assert.equal(await p.locator('#language-h').innerText(), 'Language');
+    assert.equal(await choice('system').innerText(), 'Match Windows');
+    const after = await host.status();
+    assert.deepEqual([after.language, after.languageChoice, after.phase, after.captureRev], ['en', 'en', 'recording', before.captureRev]);
+    assert.equal(JSON.parse(readFileSync(join(host.data, 'language.json'), 'utf8')).language, 'en');
+  });
+
+  await check('the categories say their names in it, and keep the ones they are stored with', async () => {
+    await t.go('apps');
+    const said = (await tabs()).join();
+    assert.match(said, /Work,Study,Communication,Entertainment,Other/);
+    await t.go('settings');
+    await choice('zh').click();
+    await p.locator('[data-language=zh][aria-pressed=true]').waitFor();
+    await t.go('apps');
+    assert.match((await tabs()).join(), /工作,学习,沟通,娱乐,其他/);
+    assert.equal(await p.evaluate(() => document.documentElement.lang), 'zh-CN');
+  });
+});
+
+// Made in Chinese, where these may be typed; an English page may not make them
+// anew, and has to put them back as they were all the same.
+const KEPT = [['Work', 'Work', 'sea'], ['Study', '学习', 'teal'], ['Communication', '沟通', 'moss'], ['Entertainment', '娱乐', 'amber'], ['Other', '其他', 'grey'], ['k00000001', 'All', 'lake']].map(([id, name, colour]) => ({ id, name, colour }));
+// (An app in a category of one's own is Other in settings.json and named in categories.json.)
+const HELD = ['Work', 'Study', 'Other'].map((category, i) => ({ id: `v${String(i + 1).repeat(32)}`, exe: `app${i}.exe`, name: ['Editor', 'Reader', 'Chat'][i], category, policy: 'Standard', source: 'catalog' }));
+scene('a removed category taken back in English', { host: { system: 'en-US', settings: { apps: HELD }, categories: { list: KEPT, apps: { [HELD[2].id]: 'k00000001' } } }, window: { locale: 'en-US' } }, async ({ p, host, check, ...t }) => {
+  const file = () => JSON.parse(readFileSync(join(host.data, 'categories.json'), 'utf8')), kept = () => file().list, held = () => host.disk().apps.map((a) => a.category);
+  await t.go('apps');
+  await t.keepOffers();
+  for (const [id, what] of [['Work', 'a name of the user’s own that is also the English one of the first'], ['k00000001', 'a name English keeps for itself'], ['Study', 'one of the five, under its own name']]) {
+    await check(what, async () => {
+      await p.click(`[data-fk="tab:${id}"]`);
+      await p.click('[data-fk=edit-cat]');
+      await p.click('[data-fk=remove-cat]');
+      await until(() => kept().length === KEPT.length - 1, 'gone');
+      await p.click('.toast .link'); // Undo
+      await p.locator('.toast.show', { hasText: 'is back' }).waitFor();
+      assert.deepEqual(kept(), KEPT);
+      assert.deepEqual([held(), file().apps], [HELD.map((a) => a.category), { [HELD[2].id]: 'k00000001' }]);
+    });
+  }
+  // It shows as Study, and is kept as 学习.
+  await check('a new one under the kept name of another is said to be there already', async () => {
+    await p.click('[data-fk=new-cat]');
+    await p.locator('[data-fk=name]').fill('学习');
+    await p.click('[data-fk=save-name]');
+    await p.locator('#ask-why', { hasText: 'You already have this category.' }).waitFor();
+    await p.click('[data-fk=cancel-name]');
+  });
 });
 
 // ---------- run ----------
 
 await run({
   'T-F6 the page sends only allowed keys (no titles, URLs, paths or pids)': (sent) => {
-    const allowed = { 'status.get': [], 'zone.get': [], 'settings.get': [], 'apps.describe': ['rev', 'keys', 'cacheOnly'], 'ui.ready': [], 'day.read': ['date', 'zoneRev'], 'days.read': ['from', 'to', 'zoneRev'], 'capture.setPaused': ['paused', 'baseRev'],
-      'consent.grant': ['statusRev', 'textVersion'], 'settings.update': ['rev', 'patch'], 'phase.retry': ['statusRev'], 'notice.dismiss': ['kind', 'lost', 'unconfirmed'] };
-    const patches = { change: ['action', 'id', 'exe', 'name', 'category'], scope: ['mode', 'accept'], categories: ['keys', 'category'], category: ['action', 'id', 'name', 'colour', 'apps', 'at'] };
+    const allowed = { 'status.get': [], 'zone.get': [], 'settings.get': [], 'apps.describe': ['rev', 'keys', 'cacheOnly'], 'ui.ready': [], 'day.read': ['date', 'zoneRev'], 'days.read': ['from', 'to', 'zoneRev'], 'capture.setPaused': ['paused', 'baseRev', 'for'],
+      'consent.grant': ['statusRev', 'textVersion'], 'settings.update': ['rev', 'patch'], 'names.read': ['count'], 'names.update': ['rev', 'namesRev', 'patch'], 'phase.retry': ['statusRev'], 'notice.dismiss': ['kind', 'lost', 'unconfirmed'], 'data.status': [], 'data.restore': ['token'], 'data.discard': ['token'], 'language.set': ['choice'],
+      'websites.get': [], 'websites.update': ['enabled', 'omit', 'keep'], 'websites.icons': ['sites'],
+      'corrections.read': [], 'corrections.update': ['rev', 'add', 'undo', 'undoMore'], 'suggestions.read': [] };
+    const patches = { change: ['action', 'id', 'exe', 'name', 'category'], scope: ['mode', 'accept'], categories: ['keys', 'category'], category: ['action', 'id', 'name', 'colour', 'apps', 'at'], group: ['action', 'head'] };
     assert.ok(sent.length > 5);
     for (const c of sent) {
       assert.deepEqual(Object.keys(c.ref).sort(), ['epoch', 'generation']);

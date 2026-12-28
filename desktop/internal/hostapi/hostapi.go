@@ -6,14 +6,20 @@ package hostapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
 
 	"ohmytai/backend/collector"
+	"ohmytai/desktop/internal/csvexport"
+	"ohmytai/desktop/internal/dataops"
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/lang"
+	"ohmytai/desktop/internal/pause"
 	"ohmytai/desktop/internal/strictjson"
 	"ohmytai/desktop/internal/supervisor"
+	"ohmytai/desktop/internal/websites"
 	"ohmytai/desktop/internal/zone"
 )
 
@@ -27,6 +33,9 @@ type rule struct {
 	phases  []string
 	timeout time.Duration
 }
+
+// Roles are those that may call the method.
+func (r rule) Roles() []string { return r.roles }
 
 func except(skip ...string) []string {
 	var out []string
@@ -43,28 +52,103 @@ func except(skip ...string) []string {
 // denied in starting and standby. In storage_error, SettingsGet
 // distinguishes a failed load from a database failure after a valid load.
 var Table = map[string]rule{
-	"status.get":        {[]string{ipc.RoleUI, ipc.RoleActivate}, All, time.Second},
-	"zone.get":          {[]string{ipc.RoleUI}, All, time.Second},
-	"ui.show":           {[]string{ipc.RoleActivate}, All, 2 * time.Second},
-	"ui.ready":          {[]string{ipc.RoleUI}, All, time.Second},
-	"ui.status":         {[]string{ipc.RoleUI}, All, time.Second},
-	"consent.grant":     {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded}, 2 * time.Second},
-	"settings.get":      {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby), time.Second},
-	"apps.describe":     {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 2 * time.Second},
-	"settings.update":   {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded, supervisor.Recording, supervisor.Paused, supervisor.ConfigError}, 3 * time.Second},
-	"day.read":          {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 2 * time.Second},
-	"days.read":         {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 2 * time.Second},
-	"capture.setPaused": {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 2 * time.Second},
-	"notice.dismiss":    {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby, supervisor.Stopping), time.Second},
-	"phase.retry":       {[]string{ipc.RoleUI}, []string{supervisor.SourceError, supervisor.StorageError, supervisor.RecoveryNeed, supervisor.ConfigError}, time.Second},
+	"status.get":      {[]string{ipc.RoleUI, ipc.RoleActivate}, All, time.Second},
+	"zone.get":        {[]string{ipc.RoleUI}, All, time.Second},
+	"ui.show":         {[]string{ipc.RoleActivate}, All, 2 * time.Second},
+	"ui.ready":        {[]string{ipc.RoleUI}, All, time.Second},
+	"ui.status":       {[]string{ipc.RoleUI}, All, time.Second},
+	"ui.leaving":      {[]string{ipc.RoleUI}, All, time.Second},
+	"consent.grant":   {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded}, 2 * time.Second},
+	"settings.get":    {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby), time.Second},
+	"apps.describe":   {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 2 * time.Second},
+	"settings.update": {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded, supervisor.Recording, supervisor.Paused, supervisor.ConfigError}, 3 * time.Second},
+	"day.read":        {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 2 * time.Second},
+	"days.read":       {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 2 * time.Second},
+	// names.read may pass over all history, a piece at a time.
+	"names.read":   {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 20 * time.Second},
+	"names.update": {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 3 * time.Second},
+	// suggestions.read may pass over all history, as names.read.
+	"suggestions.read": {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 20 * time.Second},
+	"corrections.read": {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 2 * time.Second},
+	// Giving time to an app may have to pass over all history, as names.read.
+	"corrections.update": {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 20 * time.Second},
+	"capture.setPaused":  {[]string{ipc.RoleUI}, []string{supervisor.Recording, supervisor.Paused}, 2 * time.Second},
+	"notice.dismiss":     {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby, supervisor.Stopping), time.Second},
+	"phase.retry":        {[]string{ipc.RoleUI}, []string{supervisor.SourceError, supervisor.StorageError, supervisor.RecoveryNeed, supervisor.ConfigError}, time.Second},
+	"websites.get":       {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby, supervisor.Stopping), time.Second},
+	"websites.icons":     {[]string{ipc.RoleUI}, except(supervisor.Starting, supervisor.Standby, supervisor.Stopping), 2 * time.Second},
+	"websites.update":    {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded, supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}, 3 * time.Second},
+	// The choice of language is kept in the data directory, so only while that
+	// is ours and in order. The status tells which one is in force.
+	"language.set": {[]string{ipc.RoleUI}, []string{supervisor.ConsentNeeded, supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError, supervisor.ConfigError}, 2 * time.Second},
+	// The data jobs answer at once; data.status tells how they go. The paths
+	// they take are chosen in the window process, not by the page.
+	"data.status":  {[]string{ipc.RoleUI}, All, time.Second},
+	"data.backup":  {[]string{ipc.RoleUI}, dataReadable, 2 * time.Second},
+	"data.export":  {[]string{ipc.RoleUI}, dataReadable, 2 * time.Second},
+	"data.inspect": {[]string{ipc.RoleUI}, dataReplaceable, 2 * time.Second},
+	"data.restore": {[]string{ipc.RoleUI}, dataReplaceable, 2 * time.Second},
+	// Removes only the unpacked copy made for restoring.
+	"data.discard": {[]string{ipc.RoleUI}, All, 2 * time.Second},
+}
+
+var (
+	dataReadable = []string{supervisor.Recording, supervisor.Paused, supervisor.SourceRetry, supervisor.SourceError}
+	// Restoring also where the data itself may be what is wrong; in which of
+	// those cases, supervisor.Restorable says.
+	dataReplaceable = append([]string{supervisor.ConsentNeeded, supervisor.RecoveryNeed, supervisor.StorageError}, dataReadable...)
+)
+
+// Data runs the backup, restore and export jobs. Each call reports whether the
+// job was accepted: only one runs at a time.
+type Data interface {
+	Status() dataops.Status
+	Backup(target string) (dataops.Status, bool)
+	Export(target string, r csvexport.Request) (dataops.Status, bool)
+	Inspect(path string) (dataops.Status, bool)
+	Restore(token string) (dataops.Status, bool)
+	Discard(token string) dataops.Status
+}
+
+// MaxIconSites is how many sites' icons one request may ask for.
+const MaxIconSites = 64
+
+// Websites is the switch for website statistics and what the settings show
+// about it.
+type Websites interface {
+	View() (websites.View, error)
+	Update(websites.Change) (websites.View, error)
+	SiteIcons(hosts []string) (map[string][]byte, error)
+}
+
+// Language takes the user's choice of language and has it in force.
+type Language interface {
+	Choose(lang.Choice) (lang.State, error)
+}
+
+// websitesError says only which kind of thing went wrong.
+func websitesError(err error) *ipc.Error {
+	switch {
+	case errors.Is(err, websites.ErrClosed):
+		return ipc.E(ipc.CodeBusy, true)
+	case errors.Is(err, websites.ErrSite):
+		return ipc.E(ipc.CodeInvalid, false)
+	case errors.Is(err, websites.ErrFull):
+		return ipc.E(ipc.CodeTooLarge, false)
+	case errors.Is(err, websites.ErrReadOnly):
+		return ipc.E(ipc.CodeIncompatible, false)
+	}
+	return ipc.E(ipc.CodeStorage, true)
 }
 
 // Caps are announced in welcome.
-var Caps = []string{"day.read", "days.read", "zone", "status", "capture.rev", "consent", "settings.v2", "events.v1", "data.rev"}
+var Caps = []string{"day.read", "days.read", "zone", "status", "capture.rev", "consent", "settings.v2", "events.v1", "data.rev", "data.jobs", "names", "websites", "corrections", "suggestions", "language"}
 
 // UIControl is the part of the composition root that owns the ui process.
 type UIControl interface {
 	Show() string                      // "started" | "focused" | "native" | "stopping"
+	Attached(pid uint32)               // events reach that process from now on
+	Leaving(pid uint32, ask uint64)    // it is ending; ask: the last it saw
 	Ready(pid uint32)                  // ui.ready from that process
 	WebView2(pid uint32, state string) // ui.status
 	Connected(pid uint32) bool         // false: refuse with bye ui_exists
@@ -77,6 +161,10 @@ type API struct {
 	Zone *zone.Provider
 	Now  func() time.Time
 	UI   UIControl
+	Data Data
+	// Websites is nil where this system has no link to the extension.
+	Websites Websites
+	Language Language
 	// Burst is told of whatever leaves memory behind: a long read, icons, and
 	// a window that has gone. It must not block.
 	Burst func()
@@ -104,8 +192,9 @@ func (a *API) Call(ctx context.Context, c *ipc.ServerConn, m string, p json.RawM
 	if !slices.Contains(r.roles, c.Role()) {
 		return nil, ipc.E(ipc.CodeForbidden, false)
 	}
-	ph := a.Sup.Status().Phase
-	if !slices.Contains(r.phases, ph) {
+	now := a.Sup.Status()
+	ph := now.Phase
+	if !slices.Contains(r.phases, ph) || (m == "data.inspect" || m == "data.restore") && !supervisor.Restorable(ph, now.Code) {
 		return nil, ipc.Unavailable(ph)
 	}
 	connection := c.Context()
@@ -126,7 +215,7 @@ func (a *API) Call(ctx context.Context, c *ipc.ServerConn, m string, p json.RawM
 	ch := make(chan out, 1)
 	go func() {
 		v, e := a.dispatch(ctx, connection, c, m, p)
-		if m == "days.read" || m == "apps.describe" {
+		if m == "days.read" || m == "apps.describe" || m == "names.read" || m == "suggestions.read" || m == "corrections.update" {
 			a.burst()
 		}
 		ch <- out{v, e}
@@ -151,7 +240,7 @@ func decode(p json.RawMessage, v any) *ipc.Error {
 
 func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m string, p json.RawMessage) (any, *ipc.Error) {
 	switch m {
-	case "ui.ready", "ui.status":
+	case "ui.ready", "ui.status", "ui.leaving":
 		a.uiMu.Lock()
 		defer a.uiMu.Unlock()
 	}
@@ -194,6 +283,17 @@ func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m str
 			a.UI.WebView2(c.PID, q.WebView2)
 		}
 		a.Sup.SetAux(func(s *supervisor.Status) { s.UI.WebView2 = q.WebView2 })
+		return struct{}{}, nil
+	case "ui.leaving":
+		var q struct {
+			Ask *uint64 `json:"ask"`
+		}
+		if e := decode(p, &q); e != nil || q.Ask == nil {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		if a.UI != nil {
+			a.UI.Leaving(c.PID, *q.Ask)
+		}
 		return struct{}{}, nil
 	case "consent.grant":
 		var q struct {
@@ -264,15 +364,124 @@ func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m str
 			return nil, e
 		}
 		return v, nil
+	case "websites.get", "websites.update":
+		if a.Websites == nil {
+			return nil, ipc.E(ipc.CodeIncompatible, false)
+		}
+		var v websites.View
+		var err error
+		if m == "websites.get" {
+			var q struct{}
+			if e := decode(p, &q); e != nil {
+				return nil, e
+			}
+			v, err = a.Websites.View()
+		} else {
+			var q websites.Change
+			if e := decode(p, &q); e != nil || len(q.Omit) > 2048 || len(q.Keep) > 253 {
+				return nil, ipc.E(ipc.CodeBadRequest, false)
+			}
+			v, err = a.Websites.Update(q)
+		}
+		if err != nil {
+			return nil, websitesError(err)
+		}
+		return v, nil
+	case "websites.icons":
+		if a.Websites == nil {
+			return nil, ipc.E(ipc.CodeIncompatible, false)
+		}
+		var q struct {
+			Sites []string `json:"sites"`
+		}
+		if e := decode(p, &q); e != nil || len(q.Sites) == 0 || len(q.Sites) > MaxIconSites ||
+			slices.ContainsFunc(q.Sites, func(s string) bool { return len(s) > 253 }) {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		icons, err := a.Websites.SiteIcons(q.Sites)
+		if err != nil {
+			return nil, websitesError(err)
+		}
+		return map[string]any{"icons": icons}, nil
+	case "names.read":
+		var q struct {
+			Count *bool `json:"count"`
+		}
+		if e := decode(p, &q); e != nil || q.Count == nil {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		v, e := a.Sup.NamesRead(ctx, *q.Count)
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
+	case "suggestions.read":
+		var q struct{}
+		if e := decode(p, &q); e != nil {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		v, e := a.Sup.SuggestionsRead(ctx)
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
+	case "names.update":
+		var q struct {
+			Rev      *uint64               `json:"rev"`
+			NamesRev *uint64               `json:"namesRev"`
+			Patch    supervisor.NamesPatch `json:"patch"`
+		}
+		if e := decode(p, &q); e != nil || q.Rev == nil || q.NamesRev == nil || !q.Patch.ValidShape() {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		v, e := ctl.NamesUpdate(*q.Rev, *q.NamesRev, q.Patch)
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
+	case "corrections.read":
+		var q struct{}
+		if e := decode(p, &q); e != nil {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		v, e := a.Sup.CorrectionsRead()
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
+	case "corrections.update":
+		var q struct {
+			Rev      *uint64                   `json:"rev"`
+			Add      *supervisor.AddCorrection `json:"add,omitempty"`
+			Undo     *int64                    `json:"undo,omitempty"`
+			UndoMore []int64                   `json:"undoMore,omitempty"`
+		}
+		if e := decode(p, &q); e != nil || q.Rev == nil {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		v, e := ctl.CorrectionsUpdate(*q.Rev, supervisor.CorrectionsPatch{Add: q.Add, Undo: q.Undo, UndoMore: q.UndoMore})
+		if e != nil {
+			return nil, e
+		}
+		return v, nil
 	case "capture.setPaused":
 		var q struct {
 			Paused  *bool   `json:"paused"`
 			BaseRev *uint64 `json:"baseRev"`
+			// For is how long a pause lasts; absent, until it is ended.
+			For *pause.Choice `json:"for,omitempty"`
 		}
-		if e := decode(p, &q); e != nil || q.Paused == nil || q.BaseRev == nil {
+		if e := decode(p, &q); e != nil || q.Paused == nil || q.BaseRev == nil ||
+			q.For != nil && (!*q.Paused || *q.For == pause.Open || !q.For.Valid()) {
 			return nil, ipc.E(ipc.CodeBadRequest, false)
 		}
-		v, e := ctl.SetPaused(*q.Paused, *q.BaseRev)
+		var v supervisor.PauseResult
+		var e *ipc.Error
+		if q.For != nil {
+			v, e = ctl.PauseFor(*q.For, *q.BaseRev)
+		} else {
+			v, e = ctl.SetPaused(*q.Paused, *q.BaseRev)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -287,7 +496,7 @@ func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m str
 			return nil, e
 		}
 		switch q.Kind {
-		case "last", "reset", "settled":
+		case "last", "reset", "settled", "names", "corrections":
 			if q.Lost != nil || q.Unconfirmed != nil {
 				return nil, ipc.E(ipc.CodeBadRequest, false)
 			}
@@ -308,6 +517,23 @@ func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m str
 		default:
 			return nil, ipc.E(ipc.CodeBadRequest, false)
 		}
+	case "data.status", "data.backup", "data.export", "data.inspect", "data.restore", "data.discard":
+		return a.data(m, p)
+	case "language.set":
+		var q struct {
+			Choice lang.Choice `json:"choice"`
+		}
+		if e := decode(p, &q); e != nil || !q.Choice.Valid() {
+			return nil, ipc.E(ipc.CodeBadRequest, false)
+		}
+		if a.Language == nil {
+			return nil, ipc.E(ipc.CodeIncompatible, false)
+		}
+		v, err := a.Language.Choose(q.Choice)
+		if err != nil {
+			return nil, ipc.E(ipc.CodeStorage, true)
+		}
+		return v, nil
 	case "phase.retry":
 		var q struct {
 			StatusRev *uint64 `json:"statusRev"`
@@ -322,6 +548,42 @@ func (a *API) dispatch(ctx, connection context.Context, c *ipc.ServerConn, m str
 		return map[string]uint64{"statusRev": rev}, nil
 	}
 	return nil, ipc.E(ipc.CodeBadRequest, false)
+}
+
+func (a *API) data(m string, p json.RawMessage) (any, *ipc.Error) {
+	var q struct {
+		Path  string `json:"path,omitempty"`
+		Token string `json:"token,omitempty"`
+		From  string `json:"from,omitempty"`
+		To    string `json:"to,omitempty"`
+		Kind  string `json:"kind,omitempty"`
+	}
+	if e := decode(p, &q); e != nil {
+		return nil, e
+	}
+	if a.Data == nil {
+		return nil, ipc.E(ipc.CodeBadRequest, false)
+	}
+	var st dataops.Status
+	accepted := true
+	switch m {
+	case "data.status":
+		return a.Data.Status(), nil
+	case "data.backup":
+		st, accepted = a.Data.Backup(q.Path)
+	case "data.export":
+		st, accepted = a.Data.Export(q.Path, csvexport.Request{Kind: csvexport.Kind(q.Kind), From: q.From, To: q.To})
+	case "data.inspect":
+		st, accepted = a.Data.Inspect(q.Path)
+	case "data.restore":
+		st, accepted = a.Data.Restore(q.Token)
+	case "data.discard":
+		return a.Data.Discard(q.Token), nil
+	}
+	if !accepted {
+		return nil, ipc.E(ipc.CodeBusy, true)
+	}
+	return st, nil
 }
 
 // ---------- events ----------
@@ -345,6 +607,9 @@ func (a *API) Attach(c *ipc.ServerConn) {
 	if a.Sup != nil && a.Sup.Status().Phase == supervisor.Stopping {
 		c.PushExiting()
 	}
+	if a.UI != nil {
+		a.UI.Attached(c.PID)
+	}
 }
 
 func (a *API) Detach(c *ipc.ServerConn) {
@@ -353,7 +618,11 @@ func (a *API) Detach(c *ipc.ServerConn) {
 		old.cancel()
 	}
 	delete(a.conns, c)
+	left := len(a.conns)
 	a.mu.Unlock()
+	if left == 0 && a.Sup != nil {
+		a.Sup.ForgetNames()
+	}
 	a.burst()
 	a.uiMu.Lock()
 	defer a.uiMu.Unlock()
@@ -415,7 +684,10 @@ func (a *API) OnZone() {
 }
 
 // Focus asks the connected window to come forward.
-func (a *API) Focus() { a.each(func(c *ipc.ServerConn) { c.PushFocus() }) }
+func (a *API) Focus(ask uint64) { a.each(func(c *ipc.ServerConn) { c.PushFocus(ask) }) }
+
+// Panel passes a click at the tray icon to the connected window process.
+func (a *API) Panel(v json.RawMessage) { a.each(func(c *ipc.ServerConn) { c.PushPanel(v) }) }
 
 // Exiting tells connected windows to close.
 func (a *API) Exiting() { a.each(func(c *ipc.ServerConn) { c.PushExiting() }) }

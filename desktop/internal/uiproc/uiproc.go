@@ -30,11 +30,12 @@ type Proc interface {
 // Deps are the platform operations, injected so the logic tests on Linux.
 type Deps struct {
 	Spawn         func() (Proc, error)           // CreateProcess("<exe>" --ui)
+	SpawnPanel    func() (Proc, error)           // the same with --panel; nil: no panel
 	Open          func(pid uint32) (Proc, error) // OpenProcess for adoption
 	MutexExists   func() bool                    // OpenMutex(Local\OhMyTai-<SID>-ui)
 	WebView2State func() string                  // read-only precheck (registry, files)
 	AllowFG       func(pid uint32)               // AllowSetForegroundWindow
-	Focus         func()                         // push ui.focus to the connection
+	Send          func(Ask)                      // push a request to the connection
 	Native        func()                         // open the native status window
 	UIDown        func() bool                    // no safe UI endpoint exists
 	TrayDown      func() bool                    // repeat activations need native exit
@@ -69,6 +70,14 @@ type Manager struct {
 	launch     chan struct{} // preflight/spawn in progress
 	generation uint64
 	stopProb   chan struct{}
+
+	sending   sync.Mutex // keeps requests in the order they were made
+	seq       uint64
+	asks      []queued
+	attached  bool // events reach the window process
+	panelOnly bool // it was started for the panel, or is being
+	leaving   bool // it said it is ending
+	leftAt    time.Time
 }
 
 // New creates the manager. adopt is true when step 6 found the ui mutex.
@@ -160,27 +169,32 @@ func (m *Manager) show(needExit bool) string {
 		m.native()
 		return "native"
 	}
+	if m.goingLocked() {
+		m.askLocked(nil)
+		m.mu.Unlock()
+		return "focused"
+	}
 	switch m.state {
 	case None:
 		if m.launch != nil {
+			if m.panelOnly {
+				m.askLocked(nil) // what is starting has no window of its own
+			}
 			m.mu.Unlock()
 			return "focused"
 		}
-		m.launch = make(chan struct{})
+		m.launch, m.panelOnly = make(chan struct{}), false
 		m.mu.Unlock()
-		return m.startWindow()
-	case Starting:
-		pid := m.proc.PID()
-		m.mu.Unlock()
-		m.d.AllowFG(pid)
-		return "focused"
-	case Ready:
-		pid := m.proc.PID()
-		m.mu.Unlock()
-		m.d.AllowFG(pid)
-		if m.d.Focus != nil {
-			m.d.Focus()
+		return m.startWindow(false)
+	case Starting, Ready:
+		// One that is starting to show the main window needs no asking.
+		if m.state == Ready || m.panelOnly {
+			m.askLocked(nil)
 		}
+		pid := m.proc.PID()
+		m.mu.Unlock()
+		m.d.AllowFG(pid)
+		m.flush()
 		return "focused"
 	default: // disconnected, adopting
 		stuck := m.d.Now().Sub(m.since) >= m.d.Stuck
@@ -195,7 +209,7 @@ func (m *Manager) show(needExit bool) string {
 
 // No registry, file or process operation holds the state mutex. A fast
 // child may already be admitting itself, so publish its PID before waking it.
-func (m *Manager) startWindow() string {
+func (m *Manager) startWindow(panel bool) string {
 	state := "ok"
 	if m.d.WebView2State != nil {
 		state = m.d.WebView2State()
@@ -204,7 +218,11 @@ func (m *Manager) startWindow() string {
 	var p Proc
 	var err error
 	if available && !m.stopped.Load() && (m.d.UIDown == nil || !m.d.UIDown()) {
-		p, err = m.d.Spawn()
+		if panel {
+			p, err = m.d.SpawnPanel()
+		} else {
+			p, err = m.d.Spawn()
+		}
 	}
 	m.mu.Lock()
 	close(m.launch)
@@ -220,6 +238,7 @@ func (m *Manager) startWindow() string {
 		if !available {
 			m.wv2 = state
 		}
+		m.asks = nil
 		s := m.snapshotLocked()
 		m.mu.Unlock()
 		if err != nil {
@@ -231,6 +250,7 @@ func (m *Manager) startWindow() string {
 	}
 	m.proc = p
 	m.wv2 = "unknown"
+	m.panelOnly, m.attached, m.leaving = panel, false, false
 	s := m.setLocked(Starting)
 	m.mu.Unlock()
 	m.d.AllowFG(p.PID())
@@ -261,12 +281,24 @@ func (m *Manager) wait(p Proc) {
 			m.wv2 = "failed"
 		}
 	}
+	failed := wasStarting && (err != nil || code != 0)
+	var unseen []queued
+	if m.leaving {
+		unseen = m.asks
+	}
+	panel := m.panelOnly
+	m.asks, m.attached, m.panelOnly, m.leaving = nil, false, false, false
 	s := m.setLocked(None)
 	m.mu.Unlock()
 	m.d.Logf("ui_exit code=%d", code)
 	m.publish(s)
-	if wasStarting && (err != nil || code != 0) && m.d.TrayDown != nil && m.d.TrayDown() {
+	switch {
+	case failed && panel:
+		m.Open() // the click still opens what it opened before the panel
+	case failed && m.d.TrayDown != nil && m.d.TrayDown():
 		m.native()
+	case len(unseen) > 0:
+		m.again(unseen)
 	}
 }
 
@@ -343,9 +375,11 @@ func (m *Manager) Ready(pid uint32) {
 		return
 	}
 	m.wv2 = "ok"
+	m.attached = !m.leaving
 	s := m.setLocked(Ready)
 	m.mu.Unlock()
 	m.publish(s)
+	m.flush()
 }
 
 // WebView2 records ui.status from the window.
@@ -364,6 +398,12 @@ func (m *Manager) WebView2(pid uint32, state string) {
 // Disconnected is the end of a ui connection.
 func (m *Manager) Disconnected(pid uint32) {
 	m.mu.Lock()
+	if m.proc != nil && m.proc.PID() == pid {
+		m.attached = false
+		if !m.leaving {
+			m.asks = nil // a click is worth nothing later
+		}
+	}
 	if m.proc == nil || m.proc.PID() != pid || (m.state != Ready && m.state != Starting) {
 		m.mu.Unlock()
 		return

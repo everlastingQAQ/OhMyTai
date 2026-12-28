@@ -8,6 +8,7 @@ import (
 	"ohmytai/backend/collector/internal/desktop"
 	"ohmytai/backend/collector/internal/media"
 	"ohmytai/backend/collector/internal/native"
+	"ohmytai/backend/collector/internal/playback"
 	"ohmytai/backend/collector/internal/probe"
 	"ohmytai/backend/collector/internal/site"
 	"ohmytai/backend/collector/observe"
@@ -19,8 +20,8 @@ type windowsSource struct {
 	pipeline probe.Pipeline
 }
 
-func platform(store *activity.Store, programs map[string]*Program, sites bool, lookup native.Lookup) (observe.Source, error) {
-	source := &windowsSource{lookup: lookup, programs: programs, pipeline: probe.Pipeline{
+func platform(store *activity.Store, programs map[string]*Program, sites bool, lookup native.Lookup, website Website) (observe.Source, error) {
+	pipeline := probe.Pipeline{
 		Check: func(app, domain string) probe.Decision {
 			policy, restricted, err := store.ForegroundPolicy(app, domain)
 			return probe.Decision{Invalid: err != nil, Excluded: policy == activity.Exclude, Restricted: restricted, InputOnly: policy == activity.InputOnly}
@@ -36,10 +37,11 @@ func platform(store *activity.Store, programs map[string]*Program, sites bool, l
 			_, _, err := store.ForegroundPolicy(app, host)
 			return err == nil
 		}},
+		Website:    website,
 		Current:    desktop.Current,
 		Fullscreen: desktop.Fullscreen,
-	}}
-	return source, nil
+	}
+	return &windowsSource{lookup: lookup, programs: programs, pipeline: assemble(pipeline, lookup, playback.System())}, nil
 }
 
 func (s *windowsSource) Run(ctx context.Context, sink observe.Sink) error {

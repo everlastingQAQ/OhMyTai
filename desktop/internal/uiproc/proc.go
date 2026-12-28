@@ -17,10 +17,11 @@ func (p *cmdProc) Wait() (int, error) {
 	return -1, err
 }
 
-// SpawnUI starts "<exe> --ui" without inheriting handles beyond NUL stdio.
-func SpawnUI(exe string) func() (Proc, error) {
+// SpawnUI starts "<exe> --ui", with --panel also given when the window is for
+// the panel, without inheriting handles beyond NUL stdio.
+func SpawnUI(exe string, more ...string) func() (Proc, error) {
 	return func() (Proc, error) {
-		cmd := exec.Command(exe, "--ui")
+		cmd := exec.Command(exe, append([]string{"--ui"}, more...)...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 		cmd.Env = os.Environ()
 		if err := cmd.Start(); err != nil {

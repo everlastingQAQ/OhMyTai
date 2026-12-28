@@ -8,12 +8,16 @@ import (
 
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector/internal/native"
+	"ohmytai/backend/collector/internal/probe"
 )
 
 type Foreground = native.Foreground
 type Program = native.Program
 type BrowserProfile = native.Profile
 type Step = native.Step
+
+// Website says which site is in front of a browser process; see probe.Website.
+type Website = probe.Website
 
 type Config struct {
 	Programs []Program
@@ -24,6 +28,9 @@ type Config struct {
 	// return "" for any unverified or ineligible foreground. The native
 	// handle and image are borrowed for this call only.
 	Resolve func(Foreground) (string, activity.Rule)
+	// Website names the site in front of chrome.exe and msedge.exe, told by
+	// the browser extension. nil: browsers are apps like any other.
+	Website Website
 	// OnFirstUse receives a newly registered key once its first winning
 	// foreground span is durable. It must not block the writer.
 	OnFirstUse func(string)
@@ -52,7 +59,7 @@ func Start(ctx context.Context, store *activity.Store, cfg Config) (*Session, er
 	if cfg.Resolve != nil {
 		lookup = func(f Foreground) string { return cfg.Match(store, f) }
 	}
-	src, err := platform(store, programs, cfg.Sites, lookup)
+	src, err := platform(store, programs, cfg.Sites, lookup, cfg.Website)
 	if err != nil {
 		return nil, err
 	}

@@ -82,7 +82,7 @@ func Settle() (bool, int) {
 		},
 		Version: fileVersion,
 		AskDowngrade: func() bool {
-			return winutil.MessageBox("OhMyTai", "电脑上的 OhMyTai 比这个新。\n要换回这个旧版本吗？",
+			return winutil.MessageBox("OhMyTai", say(askOlder),
 				winutil.MBYesNo|winutil.MBIconWarning|winutil.MBDefButton2) == winutil.IDYes
 		},
 		Running: func() bool {
@@ -98,7 +98,7 @@ func Settle() (bool, int) {
 			return endRunning(sid, session, home, allowSameHome)
 		},
 		WarnNotEnded: func() {
-			winutil.MessageBox("OhMyTai", "旧版本还没退出，没法换成新版。\n从托盘退出 OhMyTai，再打开一次这个新版。",
+			winutil.MessageBox("OhMyTai", say(stillRunning),
 				winutil.MBOK|winutil.MBIconWarning)
 		},
 		Replace:  replaceExe,

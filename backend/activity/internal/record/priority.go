@@ -43,8 +43,13 @@ func compare(a, b span.Span) int {
 		return c
 	}
 	x, y := a.Identity(), b.Identity()
+	// The app first: which app a second is must not depend on whether a site
+	// of it is known. Within one app, an observation with a site wins.
+	if c := cmp.Compare(x.App, y.App); c != 0 {
+		return c
+	}
 	if (x.Domain == "") != (y.Domain == "") {
 		return cmp.Compare(len(y.Domain), len(x.Domain))
 	}
-	return cmp.Or(cmp.Compare(x.App, y.App), cmp.Compare(x.Domain, y.Domain), cmp.Compare(x.Category, y.Category))
+	return cmp.Or(cmp.Compare(x.Domain, y.Domain), cmp.Compare(x.Category, y.Category))
 }

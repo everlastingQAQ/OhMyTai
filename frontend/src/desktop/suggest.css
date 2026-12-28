@@ -1,0 +1,32 @@
+/* Suggested categories: the line in the head of a list, and the list it opens. */
+.shelf header { container-type: inline-size; }
+/* No taller than the head is without it, and it takes what room is left. */
+.offer { display: flex; flex: 1 1 0; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-left: 6px; padding: 3px 3px 3px 14px; border-radius: 10px; background: var(--tint); font-size: 14px; }
+.offer > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer b { font-weight: 400; font-variant-numeric: tabular-nums; }
+.offer i { font-style: normal; }
+/* In English the line has its own width, and a row of its own where that is missing. */
+:root:lang(en) .offer { flex-basis: auto; }
+.offer .btn { flex: none; height: 30px; }
+@container (max-width: 430px) {
+  .offer { margin-left: 0; padding-left: 10px; }
+  .offer i { display: none; }
+}
+/* The English sentence is the longer one: its short form comes sooner. */
+@media (max-width: 900px) {
+  :root:lang(en) .offer i { display: none; }
+}
+
+.suggest { width: min(460px, calc(100vw - 32px)); }
+.suggest[open] { display: flex; flex-direction: column; max-height: min(620px, calc(100vh - 32px)); }
+.suggest ul { min-height: 0; overflow: hidden auto; margin: 10px -8px 0; }
+.suggest label { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 8px; border-radius: 10px; cursor: pointer; }
+.suggest label:hover { background: color-mix(in oklab, var(--main) 7%, transparent); }
+.suggest .tile { --t: 30px; }
+.suggest .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.suggest small { flex: none; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* The word says which category; the colour only helps. */
+.suggest .kind { display: flex; flex: none; align-items: center; gap: 7px; min-width: 3.9em; font-size: 14px; }
+.suggest .kind .key { width: 9px; height: 9px; }
+.suggest .said { min-height: 21px; margin-top: 6px; }
+.suggest .acts { gap: 8px; margin-top: 4px; }

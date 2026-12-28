@@ -1,5 +1,7 @@
 // Desktop-only settings contract. The report continues to consume V2 days.
 import { FIVE, NONE, type Category } from '../data/categories.ts';
+import { language } from '../i18n/lang.ts';
+import { both, words } from '../i18n/words.ts';
 import { ConsentTextVersion } from './host.ts';
 import { casePairs, nameText } from './app-text.generated.ts';
 
@@ -40,27 +42,45 @@ export type PolicyAction = 'select' | 'exclude' | 'restore';
 export type Change =
   | { action: PolicyAction; id: string; exe: string; name?: string }
   | { action: 'edit'; id: string; exe: string; name: string; category: string };
-/** `apps` and `at`: with these in it, and at that place, so a removal can be taken back. */
+/** `apps` and `at`: with these in it, and at that place. `restore` takes a removal back, under the name as it is stored. */
 export type CategoryEdit =
-  | { action: 'add'; id: string; name: string; colour: string; apps?: string[]; at?: number }
+  | { action: 'add' | 'restore'; id: string; name: string; colour: string; apps?: string[]; at?: number }
   | { action: 'edit'; id: string; name: string; colour: string }
   | { action: 'remove'; id: string };
 export type Patch = { change: Change } | { scope: { mode: Scope; accept?: number } } | { autostart: boolean }
-  | { category: CategoryEdit } | { categories: { keys: string[]; category: string } };
+  | { category: CategoryEdit } | { categories: { keys: string[]; category: string } }
+  /** One rule change for every recorded app among the names merged under `head`. */
+  | { group: { action: 'exclude'; head: string } | { action: 'restore' | 'select' | 'unexclude'; head: string; only: string[] } };
+
+/** Why a name is turned down, for someone who is typing one. */
+const t = words({
+  appEmpty: both('名字不能空着。', 'Enter a name.'),
+  appSpaces: both('名字前后不要留空格。', 'Remove the spaces at the start or end.'),
+  appChars: both('只能用汉字、字母、数字、空格和 _ + -。', 'Use only letters, numbers, spaces and _ + -.'),
+  appLong: both('名字太长了，最多 32 个汉字。', 'That name is too long. It can have up to 96 letters, or 32 Chinese characters.'),
+  appTaken: both('已经有应用叫这个名字了，换一个。', 'Another app has this name. Choose a different one.'),
+  empty: both('起个名字。', 'Enter a name.'),
+  chars: both('有的字符不能用，换一个。', 'Some characters can’t be used. Change them.'),
+  long: both('名字太长了，最多 20 个字。', 'That name is too long. Use up to 20 characters.'),
+  reserved: both('这个名字不能用，换一个。', 'That name can’t be used. Choose a different one.'),
+  exists: both('已经有这个分类了。', 'You already have this category.'),
+});
 
 export function nameError(name: string, apps: readonly { name: string }[], index: number): string | null {
   const base = name.replace(/\.exe$/i, '');
-  if (!base.trim()) return '名字不能空着。';
-  if (base !== base.trim()) return '名字前后不要留空格。';
-  if (!nameText.test(base)) return '只能用汉字、字母、数字、空格和 _ + -。';
-  if (new TextEncoder().encode(base).length > 96) return '名字太长了，最多 32 个汉字。';
+  if (!base.trim()) return t.appEmpty;
+  if (base !== base.trim()) return t.appSpaces;
+  if (!nameText.test(base)) return t.appChars;
+  if (new TextEncoder().encode(base).length > 96) return t.appLong;
   const key = catalogKey(name);
-  if (apps.some((a, i) => i !== index && catalogKey(a.name) === key)) return '已经有应用叫这个名字了，换一个。';
+  if (apps.some((a, i) => i !== index && catalogKey(a.name) === key)) return t.appTaken;
   return null;
 }
 
 /** Words the page itself uses for lists of apps. */
 const TAKEN = new Set(['未分类', '全部', '不记录']);
+/** Those of an English page, which bind only what is typed while it is English, as settings/words.go has them. */
+const RESERVED = new Set(['uncategorized', 'all', 'not recorded']);
 /** The user's own ones; the page makes them up. */
 const OWN = /^k[0-9a-f]{8}$/;
 /** As many as there can be. */
@@ -68,11 +88,11 @@ export const MOST = 64;
 
 /** Why a category cannot be called `name`. `id`: the one that is to be, so its own name is not in the way. */
 export function categoryError(name: string, all: readonly Category[], id: string | null): string | null {
-  if (!name) return '起个名字。';
-  if (!/^[\p{L}\p{M}\p{N}\p{P}\p{S} \u200d]+$/u.test(name)) return '有的字符不能用，换一个。';
-  if ([...name].length > 20) return '名字太长了，最多 20 个字。';
-  if (TAKEN.has(name)) return '这个名字不能用，换一个。';
-  if (all.some((c) => c.id !== id && catalogKey(c.name) === catalogKey(name))) return '已经有这个分类了。';
+  if (!name) return t.empty;
+  if (!/^[\p{L}\p{M}\p{N}\p{P}\p{S} \u200d]+$/u.test(name)) return t.chars;
+  if ([...name].length > 20) return t.long;
+  if (TAKEN.has(name) || (language() === 'en' && RESERVED.has(name.toLowerCase()))) return t.reserved;
+  if (all.some((c) => c.id !== id && catalogKey(c.name) === catalogKey(name))) return t.exists;
   return null;
 }
 

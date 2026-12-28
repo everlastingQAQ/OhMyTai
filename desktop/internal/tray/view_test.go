@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"slices"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -28,7 +29,7 @@ func TestMenuByPhase(t *testing.T) {
 	if m[0].Text != "开始记录…" || has(m, CmdPause) || has(m, CmdResume) {
 		t.Fatalf("consent menu %+v", m)
 	}
-	if m := MenuItems(View{Phase: "recording"}); !has(m, CmdPause) || has(m, CmdResume) || has(m, CmdRetry) {
+	if m := MenuItems(View{Phase: "recording"}); has(m, CmdResume) || has(m, CmdRetry) || len(m[1].Sub) != 4 || !has(m[1].Sub, CmdPause) {
 		t.Fatalf("recording %v", ids(m))
 	}
 	if m := MenuItems(View{Phase: "paused"}); !has(m, CmdResume) {
@@ -90,7 +91,7 @@ func TestTooltipFits(t *testing.T) {
 		"source_retry", "source_error", "storage_error", "recovery_needed", "config_error", "stopping"}
 	for _, p := range phases {
 		for _, stop := range []string{"", "reads", "saving", "releasing", "failed"} {
-			v := View{Phase: p, Stop: stop, Unclean: true, WriteBad: true, ReadStalled: true, SettingsBad: true}
+			v := View{Phase: p, Stop: stop, WriteBad: true, ReadStalled: true, SettingsBad: true}
 			tip := Tooltip(v)
 			if n := len(utf16.Encode([]rune(tip))); n > 127 {
 				t.Fatalf("%s/%s tooltip %d units", p, stop, n)
@@ -106,7 +107,8 @@ func TestActionsUseDisplayedView(t *testing.T) {
 	v := View{Phase: "paused", CaptureRev: 9, StatusRev: 10, UIStuck: true, UIKillID: 11}
 	seen := []uint64{}
 	record := func(rev uint64) { seen = append(seen, rev) }
-	cb := Callbacks{Pause: record, Resume: record, Retry: record, KillUI: record}
+	var lengths []string
+	cb := Callbacks{Pause: func(rev uint64, choice string) { record(rev); lengths = append(lengths, choice) }, Resume: record, Retry: record, KillUI: record}
 	shown := v
 	v.CaptureRev, v.StatusRev, v.UIKillID = 19, 20, 21
 	cb.control(CmdResume, shown)
@@ -117,6 +119,12 @@ func TestActionsUseDisplayedView(t *testing.T) {
 	cb.control(CmdKill, shown)
 	if len(seen) != 4 || seen[0] != 9 || seen[1] != 9 || seen[2] != 10 || seen[3] != 11 {
 		t.Fatal(seen)
+	}
+	for _, id := range []int{CmdPauseHalf, CmdPauseHour, CmdPauseTomorrow} {
+		cb.control(id, View{Phase: "recording"})
+	}
+	if !slices.Equal(lengths, []string{"", "30m", "1h", "tomorrow"}) {
+		t.Fatal(lengths)
 	}
 	if has(StatusButtons(View{UIStuck: true}, false), CmdKill) {
 		t.Fatal("cannot kill an unclaimed window")
@@ -162,5 +170,33 @@ func TestTrayRetryDelayAndIPCFailure(t *testing.T) {
 	v := View{Phase: "recording", IPCFailed: true, WebView2OK: true}
 	if !contains(StatusText(v), "通信异常") || !contains(Tooltip(v), "通信异常") {
 		t.Fatal(StatusText(v))
+	}
+}
+
+func TestTooltipSaysTodayAndPause(t *testing.T) {
+	for want, v := range map[string]View{
+		"OhMyTai · 正在记录 · 今天 5 小时 42 分":     {Phase: "recording", Today: "5 小时 42 分"},
+		"OhMyTai · 已暂停，18:03 继续 · 今天 12 分钟": {Phase: "paused", Resumes: "18:03", Today: "12 分钟"},
+		"OhMyTai · 已暂停，明天继续":                {Phase: "paused", Resumes: "明天"},
+		"OhMyTai · 已暂停":                     {Phase: "paused"},
+		"OhMyTai · 已暂停，12月26日继续 · 设置未保存":    {Phase: "paused", Resumes: "12月26日", SettingsBad: true},
+	} {
+		if got := Tooltip(v); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// A third row of buttons makes the window higher, so that none is clipped.
+func TestStatusHeightHoldsEveryRow(t *testing.T) {
+	v := View{Phase: "recording", UIStuck: true, UIKillID: 1}
+	places := PlaceButtons(StatusButtons(v, false))
+	last := places[len(places)-1]
+	// The caption and the frame take under 40 of the height.
+	if last.Y != 302 || StatusHeight(places) != 393 || last.Y+30 > StatusHeight(places)-40 {
+		t.Fatal(places, StatusHeight(places))
+	}
+	if two := PlaceButtons(StatusButtons(View{Phase: "recording", WebView2OK: true}, false)); StatusHeight(two) != 355 {
+		t.Fatal(two)
 	}
 }

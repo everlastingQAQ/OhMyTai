@@ -5,6 +5,7 @@
 // module checks shape, ordering and agreement between Go's aggregates; it never
 // re-decides what counts as usage, and for V2 not who owns it either.
 
+import type { DayCorrections } from './edits.ts';
 import { dayNumber, isDate, parseInstant, type Instant } from './time.ts';
 import { legacyOwners, targetKey, type Own, type Owner } from './target.ts';
 
@@ -73,6 +74,8 @@ export interface Snapshot {
   targets: Owner[];
   /** V2: the day's own stretches and offsets. Null for V1. */
   zone: ZoneSeg[] | null;
+  /** Of a host that keeps corrections: what the answer that brought the day said of them. */
+  corrections?: DayCorrections;
 }
 
 export class ContractError extends Error {

@@ -11,7 +11,7 @@
 # Options (env): OHMYTAI_TEST=1 also runs native no-CGO Go tests for backend and desktop.
 set -euo pipefail
 
-VERSION=0.2.101
+VERSION=0.2.200
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCHIVE_DOCS=(LICENSE THIRD_PARTY_NOTICES.md docs/USER_GUIDE.md docs/time-rules.md docs/windows-collector.md)
 py() { PYTHONDONTWRITEBYTECODE=1 python3 -I "$@"; }
@@ -81,6 +81,15 @@ build() {
     # module zips are checked against go.sum (-mod=readonly) and the checksum database on download
     go mod download -json > "$out/go-mod-download.json"
     go run ./tools/mkres -o cmd/ohmytai/rsrc_windows_amd64.syso -version "$VERSION" -build "$build_id" -time "$ct"
+    # the helper the browser starts goes inside OhMyTai.exe, so it is built first.
+    # It is a console program on purpose: the browser starts it through cmd.exe,
+    # which is sure to wait only for such a one, and the helper is let in only
+    # while cmd.exe links it to the browser. It shows no window: it takes over
+    # the console the browser started hidden.
+    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags production -ldflags "-s -w" \
+      -o internal/browsersetup/payload/browserhost.exe ./cmd/browserhost
+    py "$w/desktop/build/pecheck.py" internal/browsersetup/payload/browserhost.exe > "$out/pecheck-browserhost.json"
+    grep -q '"subsystem": "WINDOWS_CUI"' "$out/pecheck-browserhost.json" || { echo "the helper is not a console program" >&2; exit 1; }
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags production ./... >"$out/go-vet-windows.log" 2>&1
     if [[ "${OHMYTAI_TEST:-0}" == 1 ]]; then
       CGO_ENABLED=0 go test -count=1 ./... >"$out/go-test.log" 2>&1
@@ -125,7 +134,7 @@ EOF
     file=sources:"$w/SOURCES.json" file=pe:"$out/pecheck.json" \
     lines=initPackages:"$out/init-packages.txt" lines=modules:"$out/go-version-m.txt" \
     lines=assets:"$out/assets.sha256" lines=backendDeps:"$out/backend-deps-check.txt" \
-    sha256=exe:"$out/OhMyTai.exe"
+    sha256=exe:"$out/OhMyTai.exe" sha256=browserhost:"$w/desktop/internal/browsersetup/payload/browserhost.exe"
   cp "$w/LICENSE" "$out/LICENSE"
   cp "$w/THIRD_PARTY_NOTICES.md" "$out/THIRD_PARTY_NOTICES.md"
   cp "$w/docs/USER_GUIDE.md" "$out/USER_GUIDE.md"

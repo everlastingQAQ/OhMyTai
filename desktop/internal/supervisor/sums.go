@@ -33,9 +33,17 @@ type DaysResult struct {
 	StoreGen uint64 `json:"storeGen"`
 	// From is the earliest day covered. Later requests ask for the days before it.
 	From       string              `json:"from"`
-	Targets    []activity.Target   `json:"targets"`
+	Targets    []SumTarget         `json:"targets"`
 	Categories []activity.Category `json:"categories"`
 	Days       []DaySum            `json:"days"` // newest first, without unused days
+}
+
+// SumTarget is an app or a site of days.read. A site says which app it was
+// looked at in: its time belongs to the category that app is in now, and to
+// that app's own page. The same site in two browsers is two of these.
+type SumTarget struct {
+	Kind, Name string
+	App        string `json:",omitempty"`
 }
 
 // ReadDays sums up the days from first to last, newest first, until its share
@@ -51,9 +59,10 @@ func (s *Supervisor) ReadDays(ctx context.Context, first, last string, zoneRev u
 	if e != nil {
 		return DaysResult{}, e
 	}
-	out := DaysResult{ZoneRev: r.rev, StoreGen: r.gen, Targets: []activity.Target{}, Categories: []activity.Category{}, Days: []DaySum{}}
-	places := sumPlaces{out: &out, targets: map[activity.Target]int64{}, categories: map[activity.Category]int64{}}
+	out := DaysResult{ZoneRev: r.rev, StoreGen: r.gen, Targets: []SumTarget{}, Categories: []activity.Category{}, Days: []DaySum{}}
+	places := sumPlaces{out: &out, targets: map[SumTarget]int64{}, categories: map[activity.Category]int64{}}
 	var catalog *registry
+	x := s.namesIndex()
 	enough := time.Now().Add(s.d.T.ReadShare)
 	for day := to; !day.Before(from) && (catalog == nil || time.Now().Before(enough)); day = day.AddDate(0, 0, -1) {
 		date := day.Format(time.DateOnly)
@@ -71,17 +80,36 @@ func (s *Supervisor) ReadDays(ctx context.Context, first, last string, zoneRev u
 		if catalog == nil {
 			catalog, out.DataRev = c, rev // versions only grow
 		}
+		x.Fold(&d, c.row)
 		if sum := places.sum(d); len(sum.Runs) > 0 {
 			out.Days = append(out.Days, sum)
 		}
 	}
-	names := catalog.names(out.Targets, true)
-	for i, t := range out.Targets {
-		if name := names[t.Name]; t.Kind == "app" && name != "" {
-			out.Targets[i].Name = name
+	name(out.Targets, catalog)
+	return out, nil
+}
+
+// name calls the apps among targets, and those a site was looked at in, what
+// people call them.
+func name(targets []SumTarget, catalog *registry) {
+	var apps []activity.Target
+	for _, t := range targets {
+		if t.Kind == "app" {
+			apps = append(apps, activity.Target{Kind: "app", Name: t.Name})
+		} else {
+			apps = append(apps, activity.Target{Kind: "app", Name: t.App})
 		}
 	}
-	return out, nil
+	names := catalog.names(apps)
+	for i, t := range targets {
+		if called := names[apps[i].Name]; called != "" {
+			if t.Kind == "app" {
+				targets[i].Name = called
+			} else {
+				targets[i].App = called
+			}
+		}
+	}
 }
 
 func civil(date string) (time.Time, bool) {
@@ -92,7 +120,7 @@ func civil(date string) (time.Time, bool) {
 // sumPlaces hands out the places of targets and categories in one answer.
 type sumPlaces struct {
 	out        *DaysResult
-	targets    map[activity.Target]int64
+	targets    map[SumTarget]int64
 	categories map[activity.Category]int64
 }
 
@@ -118,7 +146,12 @@ func (p sumPlaces) sum(d dayview.Day) DaySum {
 	seg, last := 0, int64(0)
 	for i, v := range r.Timeline {
 		start, end := v.Start.Unix(), v.End.Unix()
-		u := use{target: place(p.targets, &p.out.Targets, d.Targets[d.Keys.Unified[i]]), category: place(p.categories, &p.out.Categories, v.Category)}
+		ranked := d.Targets[d.Keys.Unified[i]]
+		target := SumTarget{Kind: ranked.Kind, Name: ranked.Name}
+		if ranked.Kind == "site" {
+			target.App = v.App
+		}
+		u := use{target: place(p.targets, &p.out.Targets, target), category: place(p.categories, &p.out.Categories, v.Category)}
 		opens, closes := int64(-1), int64(0)
 		for at := start; at < end; {
 			for seg < len(d.Zone) && d.Zone[seg].End <= at {

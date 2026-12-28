@@ -26,12 +26,15 @@ func (c *clock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return 
 func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
 type rig struct {
+	t      *testing.T
 	m      *Manager
 	c      *clock
 	spawns atomic.Int32
 	native atomic.Int32
 	focus  atomic.Int32
 	procs  []*fakeProc
+	panels atomic.Int32 // of the spawns, those for the panel
+	sent   []Ask
 	mu     sync.Mutex
 	wv     string
 	mutex  atomic.Bool
@@ -39,7 +42,7 @@ type rig struct {
 }
 
 func newRig(t *testing.T, adopt bool) *rig {
-	r := &rig{c: &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}, wv: "ok"}
+	r := &rig{t: t, c: &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}, wv: "ok"}
 	r.mutex.Store(adopt)
 	r.m = New(Deps{
 		Spawn: func() (Proc, error) {
@@ -54,9 +57,16 @@ func newRig(t *testing.T, adopt bool) *rig {
 		MutexExists:   func() bool { return r.mutex.Load() },
 		WebView2State: func() string { return r.wv },
 		AllowFG:       func(uint32) {},
-		Focus:         func() { r.focus.Add(1) },
-		Native:        func() { r.native.Add(1) },
-		Now:           r.c.now,
+		Send: func(a Ask) {
+			r.mu.Lock()
+			r.sent = append(r.sent, a)
+			r.mu.Unlock()
+			if a.Panel == nil {
+				r.focus.Add(1)
+			}
+		},
+		Native: func() { r.native.Add(1) },
+		Now:    r.c.now,
 	}, adopt)
 	r.lastT = r.c.now()
 	t.Cleanup(r.m.Stop)

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,8 +112,40 @@ func TestExitFaultsMustAgreeWithSuccess(t *testing.T) {
 		if err := state.WriteLastExit(exit); err != nil {
 			t.Fatal(err)
 		}
-		if _, pause := state.Recovery(); pause != tc.pause {
+		if _, pause, _ := state.Recovery(); pause != tc.pause {
 			t.Errorf("%s: pause=%v", tc.name, pause)
 		}
+	}
+}
+
+// A record older than the run marker is an earlier run's, left behind because
+// it could not be moved or emptied.
+func TestARecordOlderThanTheMarkerIsNotTheLastExit(t *testing.T) {
+	state := State{Dir: t.TempDir()}
+	old := LastExit{Code: 11, Reason: "source_failed", At: "2026-01-01T00:00:00Z", SettingsUnsaved: true}
+	if err := errors.Join(state.WriteLastExit(old), state.WriteMarker(RunMarker{Since: "2026-01-02T00:00:00Z"})); err != nil {
+		t.Fatal(err)
+	}
+	if last, unproven, unsaved := state.Recovery(); last != nil || !unproven || unsaved {
+		t.Fatal(last, unproven, unsaved)
+	}
+	old.At = "2026-01-02T00:00:00Z" // written by the run the marker stands for
+	if err := state.WriteLastExit(old); err != nil {
+		t.Fatal(err)
+	}
+	if last, _, unsaved := state.Recovery(); last == nil || !unsaved {
+		t.Fatal(last, unsaved)
+	}
+}
+
+// What cannot be moved is emptied, so that it is not read as a record again.
+func TestARecordThatCannotBeMovedIsEmptied(t *testing.T) {
+	state := State{Dir: t.TempDir()}
+	if err := errors.Join(state.WriteLastExit(LastExit{Reason: "ok", At: "2026-01-01T00:00:00Z"}),
+		os.MkdirAll(filepath.Join(state.Dir, "previous-exit.json", "held"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if state.SetAsideLastExit() == nil || state.ReadLastExit() != nil {
+		t.Fatal("kept", state.ReadLastExit())
 	}
 }

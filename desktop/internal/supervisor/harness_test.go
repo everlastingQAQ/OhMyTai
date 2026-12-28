@@ -198,7 +198,7 @@ func writeSettings(t *testing.T, dir string, paused bool) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A synthetic, clean prior run. Missing exit evidence forces pause.
+	// A synthetic, clean prior run. Missing exit evidence counts as unproven.
 	if err := (settings.State{Dir: filepath.Join(dir, "state")}).WriteLastExit(settings.LastExit{Reason: "ok", At: s.Consent.At}); err != nil {
 		t.Fatal(err)
 	}

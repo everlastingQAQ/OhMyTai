@@ -52,6 +52,7 @@ type pump struct {
 	hwnd                          uintptr // window's thread only
 	last                          native.Key
 	dirty, lost                   bool
+	tabs                          selections // sampler's thread only
 }
 type windowClass struct {
 	Size, Style               uint32
@@ -130,9 +131,12 @@ func winEvent(_, event, hwnd, _, _, _, _ uintptr) uintptr {
 	if p := active.Load(); p != nil {
 		// No accessibility payloads. Selection notifications only invalidate
 		// possible same-window tab changes. Recheck actual ownership in the pump.
-		if event == 3 || hwnd == p.last.HWND {
+		if event == 3 {
 			p.revision.Add(1)
 			p.dirty = true
+			p.tabs.forget()
+		} else if hwnd == p.last.HWND {
+			p.tabs.raise()
 		}
 	}
 	return 0
@@ -248,7 +252,13 @@ func Run(ctx context.Context, programs map[string]*native.Program, lookup native
 		if p.gone.Load() {
 			return errPump
 		}
-		if p.dirty || !time.Now().Before(next) {
+		now := time.Now()
+		tab, later := p.tabs.due(now)
+		if tab {
+			p.revision.Add(1)
+			p.dirty = true
+		}
+		if p.dirty || !now.Before(next) {
 			p.dirty = false
 			frame := p.sample(sink.Gate())
 			if frame.Gate.Paused || frame.Sample.Invalid || frame.Sample.Locked || frame.Sample.Sleeping {
@@ -264,6 +274,9 @@ func Run(ctx context.Context, programs map[string]*native.Program, lookup native
 			next = frame.Sample.At.Add(time.Second)
 		}
 		timeout := max(0, time.Until(next).Milliseconds()+1)
+		if later > 0 {
+			timeout = min(timeout, later.Milliseconds()+1)
+		}
 		// QS_ALLINPUT | MWMO_INPUTAVAILABLE. No waits inside the callbacks.
 		code, _, _ := wait.Call(1, uintptr(unsafe.Pointer(&wake)), uintptr(timeout), 0x04ff, 4)
 		switch uint32(code) {

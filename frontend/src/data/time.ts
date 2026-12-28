@@ -115,7 +115,7 @@ export function toRfc3339Local(t: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
 }
 
-function offsetLabel(o: number): string {
+export function offsetLabel(o: number): string {
   const a = Math.abs(o), h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60);
   return `UTC${o < 0 ? '−' : '+'}${h}${m ? ':' + pad(m) : ''}`;
 }

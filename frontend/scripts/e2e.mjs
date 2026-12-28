@@ -9,5 +9,5 @@
 import { run } from './e2e/lab.mjs';
 import { opt } from './lab.mjs';
 
-for (const part of opt('--part', 'pages,light,days,v2,spans').split(',')) await import(`./e2e/${part}.mjs`);
+for (const part of opt('--part', 'pages,light,days,v2,spans,range,motion,zoom,sites,brief').split(',')) await import(`./e2e/${part}.mjs`);
 await run();

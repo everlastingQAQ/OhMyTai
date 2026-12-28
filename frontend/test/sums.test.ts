@@ -61,7 +61,7 @@ test('an hour that comes twice counts twice, a skipped one not at all', () => {
 
 const answer = () => ({
   zoneRev: 3, dataRev: 9, storeGen: 1, from: '2026-12-14', categories: ['work', 'study'],
-  targets: [{ Kind: 'app', Name: 'Editor' }, { Kind: 'site', Name: 'docs.example.com' }],
+  targets: [{ Kind: 'app', Name: 'Editor' }, { Kind: 'site', Name: 'docs.example.com', App: 'Browser' }],
   days: [
     { date: '2026-12-17', runs: [32400, 36600, 3960, 36900, 37200, 300], uses: [0, 0, 9, 3360, 0, 0, 10, 600, 1, 1, 10, 300] },
     { date: '2026-12-15', runs: [0, 60, 60], uses: [1, 0, 0, 60] },
@@ -101,6 +101,8 @@ test('days.read: whatever does not add up is refused as a whole', () => {
     ['a name with a line in it', (a) => { a.targets[0].Name = 'a\nb'; }],
     ['another kind', (a) => { a.targets[0].Kind = 'window'; }],
     ['a site that is none', (a) => { a.targets[1].Name = 'https://docs.example.com/a'; }],
+    ['a site in no app', (a) => { delete a.targets[1].App; }],
+    ['an app looked at in an app', (a) => { a.targets[0].App = 'Browser'; }],
     ['a category nobody can have', (a) => { a.categories[0] = 'Work!'; }],
     ['nothing', (a) => { delete a.days; }],
   ];

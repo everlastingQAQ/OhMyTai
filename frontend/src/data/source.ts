@@ -1,15 +1,23 @@
 // Replaceable data sources. The view only depends on DaySource; a future
 // desktop host supplies its own implementation through mount().
 
+import type { DayCorrections } from './edits.ts';
 import { addDays, dayNumber, isDate, localDate } from './time.ts';
 
 export type CaptureState = 'recording' | 'paused';
+/** A pause that ends by itself. */
+export type PauseFor = '30m' | '1h' | 'tomorrow';
 
 /** Optional host capability. Absent means the page cannot see or change capture. */
 export interface CaptureControl {
   /** 'loading' while the host cannot say yet, e.g. while it applies new settings. */
   state(): Promise<CaptureState | 'retrying' | 'loading'>;
-  setPaused(paused: boolean): Promise<CaptureState>;
+  /** `length`: a pause that ends by itself; only of a host that is `timed`. */
+  setPaused(paused: boolean, length?: PauseFor): Promise<CaptureState>;
+  /** The host can end a pause by itself: the pause button asks how long. */
+  readonly timed?: boolean;
+  /** When the present pause ends, as the host words it: "18:03", "明天" or a date; '' when it has no end. As of the latest state(). */
+  resumes?(): string;
 }
 
 export interface DaySource {
@@ -17,6 +25,8 @@ export interface DaySource {
   readonly kind: 'host' | 'files' | 'demo';
   /** Raw DaySnapshot JSON for a civil date, or null when there is no data for it. */
   readDay(date: string, signal?: AbortSignal): Promise<unknown | null>;
+  /** Of a host that keeps corrections: what came of them with this answer of readDay. */
+  corrections?(answer: unknown): DayCorrections | undefined;
   /**
    * Optional: the days from `from` through `to` summed up for the statistics,
    * as one days.read answer (`parseSums` in sums.ts). It may begin later than

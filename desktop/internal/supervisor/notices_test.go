@@ -10,7 +10,7 @@ import (
 	"ohmytai/desktop/internal/settings"
 )
 
-func TestDismissLastKeepsPausedAndLeavesEvidence(t *testing.T) {
+func TestDismissLastKeepsRecordingAndLeavesEvidence(t *testing.T) {
 	r := newRig(t, "", nil)
 	writeSettings(t, r.dir, false)
 	d := r.deps()
@@ -18,8 +18,8 @@ func TestDismissLastKeepsPausedAndLeavesEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := r.run(d)
-	st := r.waitPhase(Paused)
-	if !st.Unclean || !st.Paused || st.LastExit == nil || *st.LastExit != "source_failed" {
+	st := r.waitPhase(Recording, Paused)
+	if !st.Unclean || st.Paused || st.LastExit == nil || *st.LastExit != "source_failed" {
 		t.Fatal(st)
 	}
 	read := func(name string) string {
@@ -29,7 +29,7 @@ func TestDismissLastKeepsPausedAndLeavesEvidence(t *testing.T) {
 		}
 		return string(b)
 	}
-	lastBefore, markerBefore, setBefore := read("last-exit.json"), read("running.json"), ""
+	lastBefore, markerBefore, setBefore := read("previous-exit.json"), read("running.json"), ""
 	if b, err := os.ReadFile(d.Settings.Path); err != nil {
 		t.Fatal(err)
 	} else {
@@ -42,11 +42,11 @@ func TestDismissLastKeepsPausedAndLeavesEvidence(t *testing.T) {
 	if after.Unclean || after.LastExit != nil || after.LastLost != 0 || after.LastUnconfirmed != 0 {
 		t.Fatalf("last notice not cleared: %+v", after)
 	}
-	if !after.Paused || after.Phase != Paused {
-		t.Fatalf("dismiss resumed recording: %+v", after)
+	if after.Paused || after.Phase != Recording {
+		t.Fatalf("dismiss changed recording: %+v", after)
 	}
 	b, err := os.ReadFile(d.Settings.Path)
-	if err != nil || string(b) != setBefore || read("last-exit.json") != lastBefore || read("running.json") != markerBefore {
+	if err != nil || string(b) != setBefore || read("previous-exit.json") != lastBefore || read("running.json") != markerBefore {
 		t.Fatal("dismiss modified files on disk")
 	}
 	s.Stop()
@@ -57,7 +57,7 @@ func TestDismissLastKeepsPausedAndLeavesEvidence(t *testing.T) {
 
 func TestResumeClearsLastRunNotice(t *testing.T) {
 	r := newRig(t, "", nil)
-	writeSettings(t, r.dir, false)
+	writeSettings(t, r.dir, true)
 	d := r.deps()
 	if err := d.State.WriteLastExit(settings.LastExit{Code: 10, Reason: "write_failed", Lost: 3, At: at.Format(time.RFC3339)}); err != nil {
 		t.Fatal(err)
@@ -77,12 +77,13 @@ func TestResumeClearsLastRunNotice(t *testing.T) {
 	}
 }
 
+// The write view is set by hand here. A live session publishes its own over it
+// from another goroutine, so this runs without one: before consent.
 func TestDismissWriteLossReappearsAndExitKeepsCounts(t *testing.T) {
 	r := newRig(t, "", nil)
-	writeSettings(t, r.dir, false)
 	d := r.deps()
 	s := r.run(d)
-	r.waitPhase(Recording)
+	r.waitPhase(ConsentNeeded)
 	s.update(func(st *Status) {
 		st.Write = WriteView{State: "ok", Lost: 2, Unconfirmed: 1}
 	})

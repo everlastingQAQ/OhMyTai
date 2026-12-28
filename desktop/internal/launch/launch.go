@@ -1,6 +1,7 @@
 // Package launch decides the entry mode of the single exe (01-design §2.1):
 // no arguments activates (or becomes the background and opens the window),
-// --background starts without a window, --ui is the window process. It
+// --background starts without a window, --ui is the window process, with
+// --panel the one started by a click at the tray icon. It
 // imports neither the backend nor Wails; cmd/ohmytai wires the modes.
 package launch
 
@@ -36,6 +37,8 @@ type Modes struct {
 	Background func(fromUser bool) int
 	// UI runs the Wails window process.
 	UI func() int
+	// Panel runs the window process for the tray panel.
+	Panel func() int
 	// IconHelper runs the short-lived icon extraction subprocess.
 	IconHelper func() int
 	// Activate asks the running background to show the window over -ctl.
@@ -49,6 +52,7 @@ const (
 	ModeActivate   = "activate"
 	ModeBackground = "background"
 	ModeUI         = "ui"
+	ModePanel      = "panel"
 	ModeIconHelper = "icon-helper"
 )
 
@@ -76,6 +80,8 @@ func Parse(args []string) (string, bool) {
 		return ModeBackground, true
 	case len(args) == 1 && strings.EqualFold(args[0], "--ui"):
 		return ModeUI, true
+	case len(args) == 2 && strings.EqualFold(args[0], "--ui") && strings.EqualFold(args[1], "--panel"):
+		return ModePanel, true
 	case len(args) == 1 && strings.EqualFold(args[0], "--icon-helper"):
 		return ModeIconHelper, true
 	}
@@ -98,6 +104,11 @@ func Dispatch(args []string, m Modes) int {
 	switch mode {
 	case ModeUI:
 		return m.UI()
+	case ModePanel:
+		if m.Panel == nil {
+			return m.UI()
+		}
+		return m.Panel()
 	case ModeIconHelper:
 		if m.IconHelper == nil {
 			return ExitUsage

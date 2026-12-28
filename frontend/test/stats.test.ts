@@ -4,15 +4,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kinds } from '../src/data/categories.ts';
-import { before, dates, dayOfWeek, hoursOf, monday, picker, rowsOf, secondsOf, sharesOf, spanOf, totalOf, turned, type By } from '../src/data/stats.ts';
+import { before, dates, dayOfWeek, monday, picker, rowsOf, secondsOf, sharesOf, spanOf, totalOf, turned, type Unit } from '../src/data/stats.ts';
 import type { DaySum, Use } from '../src/data/sums.ts';
 import { halfYear, needs } from '../src/ui/look.ts';
 import { START } from '../src/ui/state.ts';
 
 const TODAY = '2026-12-25';
-const use = (key: string, category: string, hour: number, seconds: number): Use => ({ target: { key, kind: key.startsWith('site:') ? 'site' : 'app', name: key.slice(key.indexOf(':') + 1) }, category, hour, seconds });
+const use = (key: string, category: string, hour: number, seconds: number): Use => ({ target: { key, kind: key.startsWith('site:') ? 'site' : 'app', name: key.slice(key.indexOf(':') + 1) }, ...(key.startsWith('site:') ? { app: 'Browser' } : {}), category, hour, seconds });
 const day = (date: string, uses: Use[] = []): DaySum => ({ date, total: uses.reduce((n, u) => n + u.seconds, 0), uses, runs: [] });
-const span = (by: By, at: string, today = TODAY) => { const s = spanOf(by, at, today); return [s.from, s.to, s.end, s.now]; };
+const span = (by: Unit, at: string, today = TODAY) => { const s = spanOf(by, at, today); return [s.from, s.to, s.end, s.now]; };
 
 test('a week begins on Monday; a month and a year are those of the calendar', () => {
   assert.deepEqual(['2026-12-21', '2026-12-27'].map(dayOfWeek), [0, 6]);
@@ -32,7 +32,7 @@ test('a week begins on Monday; a month and a year are those of the calendar', ()
 });
 
 test('a step keeps its place, and never leaves what is recorded', () => {
-  const step = (by: By, at: string, n: 1 | -1, first: string | null = null) => turned(by, at, n, first, TODAY);
+  const step = (by: Unit, at: string, n: 1 | -1, first: string | null = null) => turned(by, at, n, first, TODAY);
   assert.deepEqual([step('day', TODAY, -1), step('day', TODAY, 1), step('day', '2026-12-24', 1)], ['2026-12-24', null, TODAY]);
   assert.deepEqual([step('week', TODAY, -1), step('week', '2026-12-18', 1), step('week', '2026-12-21', 1)], ['2026-12-18', TODAY, null]);
   assert.equal(step('week', '2026-12-20', 1), TODAY, 'no Sunday that is still to come');
@@ -46,7 +46,7 @@ test('a step keeps its place, and never leaves what is recorded', () => {
 });
 
 test('the one before: while ours runs only as far as it has come', () => {
-  const was = (by: By, at: string, today = TODAY) => { const b = before(spanOf(by, at, today)); return [b.from, b.to, b.cut]; };
+  const was = (by: Unit, at: string, today = TODAY) => { const b = before(spanOf(by, at, today)); return [b.from, b.to, b.cut]; };
   assert.deepEqual(was('day', TODAY), ['2026-12-24', '2026-12-24', true]);
   assert.deepEqual(was('day', '2026-12-24'), ['2026-12-23', '2026-12-23', false]);
   assert.deepEqual(was('week', TODAY), ['2026-12-14', '2026-12-18', true]);
@@ -76,9 +76,9 @@ test('picked out: a category, a target, or a target within a category', () => {
 
 test('targets by time, each with the category it mostly belongs to', () => {
   assert.deepEqual(rowsOf(USES).map((r) => [r.key, r.kind, r.name, r.seconds, r.category]), [
-    ['app:Editor', 'app', 'Editor', 4200, 'work'], ['site:a.example', 'site', 'a.example', 2400, 'study'], ['app:Zed', 'app', 'Zed', 60, 'odd'],
+    ['app:Editor', 'app', 'Editor', 4200, 'work'], ['app:Browser', 'app', 'Browser', 2400, 'study'], ['app:Zed', 'app', 'Zed', 60, 'odd'],
   ]);
-  assert.deepEqual(rowsOf(USES, picker('study', null)).map((r) => [r.key, r.seconds]), [['site:a.example', 1200], ['app:Editor', 600]]);
+  assert.deepEqual(rowsOf(USES, picker('study', null)).map((r) => [r.key, r.seconds]), [['app:Browser', 1200], ['app:Editor', 600]]);
   assert.equal(rowsOf([use('app:Editor', 'study', 9, 60), use('app:Editor', 'work', 9, 90)])[0]!.category, 'work', 'not the one that came first');
   assert.deepEqual(rowsOf([use('app:b', 'work', 1, 5), use('app:a', 'work', 1, 5)]).map((r) => r.key), ['app:a', 'app:b'], 'equal ones keep their places');
 });
@@ -89,15 +89,8 @@ test('shares keep the user\'s order of categories, whoever leads', () => {
     [['study', 1800], ['work', 3600], ['entertainment', 1200], ['odd', 60], ['Uncategorized', 5]], 'one nobody knows after them, and what is in none last');
 });
 
-test('usual hours: over every such day of the week, used or not', () => {
-  const avg = hoursOf([...WEEK, day('2026-12-28')], null);
-  assert.deepEqual([avg[0]![9], avg[0]![10], avg[1]![9], avg[2]![9], avg[2]![21]], [1500, 900, 0, 600, 1200]);
-  assert.equal(hoursOf(WEEK, picker('study', null))[0]![10], 1800);
-  assert.ok(avg.length === 7 && avg.every((r) => r.length === 24 && r.every(Number.isFinite)));
-});
-
 test('the half year of squares: up to today, or up to what lies before it', () => {
-  const half = (by: By, at: string) => { const x = halfYear(spanOf(by, at, TODAY), TODAY); return [x.from, x.to]; };
+  const half = (by: Unit, at: string) => { const x = halfYear(spanOf(by, at, TODAY), TODAY); return [x.from, x.to]; };
   assert.deepEqual(half('week', TODAY), ['2026-06-29', TODAY]);
   assert.deepEqual(half('month', '2026-07-31'), ['2026-06-29', TODAY], 'still within it');
   assert.deepEqual(half('day', '2026-06-28'), ['2025-12-29', '2026-06-28']);
@@ -107,7 +100,7 @@ test('the half year of squares: up to today, or up to what lies before it', () =
 });
 
 test('what a page needs to be read, never from before the first day', () => {
-  const need = (by: By, date: string | null, first: string | null, more = {}) => { const n = needs({ ...START, by, date, ...more }, first, TODAY); return [n.sums?.join(' '), ...n.whole]; };
+  const need = (by: Unit, date: string | null, first: string | null, more = {}) => { const n = needs({ ...START, by, date, ...more }, first, TODAY); return [n.sums?.join(' '), ...n.whole]; };
   // A day comes from itself and the one before; the first one has none to compare with, nor does one whose first day is not known yet.
   assert.deepEqual(need('day', null, null), [undefined, TODAY, '2026-12-24']);
   assert.deepEqual(need('day', '2026-12-20', '2026-12-18'), [undefined, '2026-12-20', '2026-12-19']);

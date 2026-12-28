@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"ohmytai/backend/activity/correction"
 	"ohmytai/backend/activity/internal/record"
 	"ohmytai/backend/activity/internal/span"
 	"ohmytai/backend/activity/internal/sqlitestore"
@@ -43,6 +44,7 @@ type gate struct {
 	closing          chan struct{}
 	closeErr         error
 	legacyClose      bool
+	overlay          correction.Overlay // what reads lay over the record
 }
 
 func newGate(db *sqlitestore.DB) *gate {
@@ -64,6 +66,26 @@ func (s *Store) Activity() Activity {
 func (g *gate) signal() {
 	close(g.changed)
 	g.changed = make(chan struct{})
+}
+
+// Correct sets the corrections that every read of counted time lays over the
+// record from now on: days, their totals and the totals of all history. The
+// record itself, and DayDetails, which recording goes on from, are not
+// touched. It returns the data version that reads have them from.
+func (s *Store) Correct(o correction.Overlay) uint64 {
+	g := s.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.overlay = o
+	g.active.DataVersion++
+	return g.active.DataVersion
+}
+
+// shown is the data version and the corrections that go with it, together.
+func (g *gate) shown() (uint64, correction.Overlay) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.active.DataVersion, g.overlay
 }
 
 // WriteHandle is the exclusive writer lease. The owner must serialize its
@@ -203,18 +225,18 @@ func (g *gate) leave(change visibility, trusted bool) {
 type versionedReader struct {
 	g       *gate
 	version uint64
+	overlay correction.Overlay // as of version
 }
 
 func (r *versionedReader) Intersect(ctx context.Context, bounds span.Range) ([]span.Span, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	v, err := r.g.enter(ctx, "read", nil)
-	if err != nil {
+	if _, err := r.g.enter(ctx, "read", nil); err != nil {
 		return nil, err
 	}
 	defer r.g.leave(unchanged, true)
-	r.version = v
+	r.version, r.overlay = r.g.shown()
 	// An interrupt during the first SQLite step can make the pinned driver
 	// invalidate a file connection. Once admitted, let the read settle and
 	// close its rows before honoring cancellation. Never publish a late result.

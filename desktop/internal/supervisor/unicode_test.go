@@ -6,6 +6,7 @@ import (
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/settings"
 )
 
@@ -33,7 +34,7 @@ func TestUnicodeLegacyChangesUseFilenameIdentity(t *testing.T) {
 		{Action: "exclude", Exe: "idea-1.exe"},
 	}
 	for i, c := range actions {
-		if !c.apply(&s) || s.Validate() != nil {
+		if !c.apply(&s, lang.ZH) || s.Validate() != nil {
 			t.Fatalf("action %d refused", i)
 		}
 		if s.Apps[0] != first || s.Apps[1].Name != "New" || s.Apps[1].StorageKey() != upper.Name {

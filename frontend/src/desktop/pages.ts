@@ -3,41 +3,75 @@
 // are read or saved the page stays to be seen, but out of reach.
 
 import { NONE } from '../data/categories.ts';
-import { dates } from '../data/stats.ts';
-import { parseSums } from '../data/sums.ts';
-import { addDays } from '../data/time.ts';
-import { inHand, scroller, weave } from '../ui/dom.ts';
+import { language, onLanguage } from '../i18n/lang.ts';
+import { plural } from '../i18n/plural.ts';
+import { both, words } from '../i18n/words.ts';
+import { h, inHand, scroller, weave } from '../ui/dom.ts';
 import { dur, safeText } from '../ui/format.ts';
 import { dress } from '../ui/tile.ts';
 import type { Toast } from '../ui/toast.ts';
-import { appsPage, askWiden, found, list, PAGE, pickerDialog, tabOf, tabs, unread, waiting, type AppsState, type Picker, type Source, type Tab } from './apps-view.ts';
+import { appsPage, askWiden, found, inList, list, PAGE, pickerDialog, tabOf, tabs, unread, waiting, type AppsState, type Picker, type Source, type Tab } from './apps-view.ts';
 import type { DesktopBook } from './book.ts';
-import { canStart, catalogKey, choices, matchKey, type Choice, type Patch, type PolicyAction, type Scope } from './catalog.ts';
+import { createData } from './data-view.ts';
+import { canStart, choices, type Choice, type Patch, type PolicyAction, type Scope } from './catalog.ts';
+import { entries, listed, type Entry } from './entries.ts';
 import { BETWEEN, ConsentTextVersion, type AboutInfo, type Desktop, type Ref, type Transport } from './host.ts';
+import { createLanguageRow } from './language-row.ts';
+import type { Names } from './names.ts';
 import type { Registry } from './registry.ts';
 import { consentPage, settingsPage, versionCopyText, type AboutView } from './settings-view.ts';
+import { createSuggest } from './suggest-view.ts';
+import { createWebsites } from './websites-view.ts';
+
+const said = words({
+  noExe: both('没有选中能认出来的 .exe。', 'No .exe that can be recognized was picked.'),
+  noList: both('没读到应用名单，再试一次。', 'Couldn’t read the app list. Try again.'),
+  added: both((name: string) => `${name}加好了`, (name: string) => `Added ${name}`),
+  copied: both('已复制版本信息', 'Version info copied'),
+  notCopied: both('没复制上，再试一次', 'Couldn’t copy. Try again'),
+  noFolder: both('没打开数据目录', 'Couldn’t open the data folder'),
+  noLink: both('没打开链接', 'Couldn’t open the link'),
+  everything: both('用到的都会记录', 'Recording everything you use'),
+  onlyPicked: both((n: number) => `只记录选中的 ${n} 个应用`, (n: number) => (n === 1 ? 'Recording only the app you picked' : `Recording only the ${plural(n, 'app', 'apps')} you picked`)),
+  nothingPicked: both('还没选应用，现在什么都不记录', 'No apps picked yet, so nothing is recorded'),
+  goPick: both('去选', 'Pick apps'),
+  stillPaused: both('改好了，现在还暂停着', 'Changed. Recording is still paused'),
+  autostartOn: both('启动项打开了', 'Start with Windows is on'),
+  autostartOff: both('启动项关掉了', 'Start with Windows is off'),
+  willStart: both('登录 Windows 后会自动启动', 'OhMyTai will start when you sign in'),
+  wontStart: both('不会自动启动了', 'OhMyTai won’t start by itself anymore'),
+  checkRecording: both('核对一下现在是不是在记录。', 'Check whether it is recording now.'),
+});
 
 export type OwnPage = 'apps' | 'settings' | 'consent';
 const EDITABLE = new Set(['consent_needed', 'recording', 'paused', 'config_error']);
+/** Phases in which the records can be copied, written out or replaced. */
+const KEPT = new Set(['recording', 'paused', 'source_retry', 'source_error']);
 /** Phases that show the pages of single apps. */
 const OPEN = new Set(['recording', 'paused', 'source_retry']);
-/** Rows wait this long for the times of the week, so they do not jump once shown. */
+/** Rows wait this long for their times, so they do not jump once shown. */
 const PATIENCE = 800;
-/** Those times are read again no sooner than this. */
-const AGAIN = 30000;
 
 /** How 应用 was left, by the number of its history entry. */
-interface Place { tab: Tab; query: string; limit: number; order: Map<string, number> | null; scroll: number; focus: string | null }
-const FRESH: Place = { tab: 'all', query: '', limit: PAGE, order: null, scroll: 0, focus: null };
+interface Place { tab: Tab; query: string; limit: number; order: Map<string, number> | null; grouped: Grouped | null; scroll: number; focus: string | null }
+const FRESH: Place = { tab: 'all', query: '', limit: PAGE, order: null, grouped: null, scroll: 0, focus: null };
+/** Which names are one app: all of them, by the key of the first. */
+type Grouped = ReadonlyMap<string, string>;
 
-/** To the page of an app, and to the list of all. */
-export interface Ways { app(name: string): void; apps(tab: Tab): void }
+/** To the page of an app and to the list of all; `restored`: a backup has replaced everything. */
+export interface Ways { app(name: string): void; apps(tab: Tab): void; restored(): void }
 
-export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Registry, book: DesktopBook, today: () => string, toast: Toast, go: Ways, looks: HTMLElement | null) {
+export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Registry, book: DesktopBook, names: Names, today: () => string, toast: Toast, go: Ways, looks: HTMLElement | null, whole: HTMLElement) {
   let page: OwnPage | null = null, ref: Ref | null = null, visit = 0, at = 0;
   let agreed = false, notice: string | null = null, focusNext: string | null = null;
-  let week: AppsState['week'] = null, read = 0, patient = false, order: Place['order'] = null;
+  let patient = false, order: Place['order'] = null;
+  /** As it was when the order was taken. */
+  let grouped: Grouped | null = null;
   let tab: Tab = 'all', query = '', limit = PAGE, later = 0;
+  /** The read that catches up with what changed too soon after the last one. */
+  let again = 0;
+  /** The order was taken without the times, which are still to come; and which rows are on the page. */
+  let untimed = false, laid = '';
   let picker: Picker | null = null, dialog: HTMLDialogElement | null = null;
   let aboutInfo: AboutInfo | null = null, aboutLoaded = false;
   const hasAbout = typeof t.about === 'function', canOpenDataDir = typeof t.openDataDir === 'function', canOpenLink = typeof t.openLink === 'function';
@@ -60,11 +94,46 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
   /** Where the page is to be scrolled to once it is there. */
   let scroll: number | null = null;
   const places = new Map<number, Place>();
+  const data = t.backup && t.exportCSV && t.chooseBackup ? createData({
+    // Its questions are also asked where no page of these is up.
+    root: whole, transport: t, call: (method, params) => d.call(method, params), ref: () => ref, today, first: () => d.status?.firstDate || undefined,
+    // What was read of the records before is of no use now.
+    restored: () => { places.clear(); names.reset(); go.restored(); },
+  }) : null;
 
-  const phase = () => d.status?.phase ?? '', basis = () => `${phase()}/${d.status?.autostartState}`;
+  const websites = createWebsites({
+    call: (method, params) => d.call(method, params),
+    root: whole,
+    say: (text) => toast.say(text),
+    // The first page says what is stored.
+    changed: () => { if (page === 'consent') refresh(); },
+  });
+
+  const suggest = createSuggest({ d, names, book, toast, root: whole, page: () => main() });
+  const speech = createLanguageRow((choice) => d.call('language.set', { choice }), (text) => toast.say(text));
+  /** Beside the records' settings. */
+  const beside = h('div', { class: 'beside' }, looks, speech.el);
+  // What failed is told in words of the other language; the page is drawn anew with the status.
+  const unworded = onLanguage(() => { notice = null; });
+  const phase = () => d.status?.phase ?? '', basis = () => `${phase()}/${d.status?.autostartState}/${d.status?.websitesRev}/${language()}/${d.status?.languageChoice}`;
   const locked = () => !EDITABLE.has(phase());
   const ready = () => page !== null && reg.step === 'ready' && !locked();
-  const state = (): AppsState => ({ prefs: reg.prefs!, scope: reg.scope!, locked: locked(), open: OPEN.has(phase()), week, order: order ?? new Map(), tab, query, limit, book });
+  /** Only 应用 lists what the history knows; elsewhere the rows of the settings are counted. */
+  const state = (): AppsState => ({ prefs: reg.prefs!, scope: reg.scope!, locked: locked(), open: OPEN.has(phase()), entries: page === 'apps' ? book.entries() : entries(reg.prefs!, reg.scope!, null, book.kinds), order: order ?? new Map(), merging: page === 'apps', tab, query, limit, book });
+  const layout = (all: readonly Entry[]) => all.map((e) => `${e.id}/${e.name}/${e.category}/${e.parts.length}/${e.rows.map((x) => x.r.state).join(',')}`).sort().join('\n');
+  const grouping = (): Grouped | null => names.view && new Map(names.view.apps.filter((a) => a.parts.length).map((a) => [a.key, a.parts.map((p) => p.key).sort().join('\n')]));
+  /**
+   * Names that were merged or taken apart are sorted by time again, so what
+   * comes of it is in its place. That app stays in view, with the focus.
+   */
+  function regrouped(now: Grouped | null): string | null {
+    if (!order || !grouped || !now) return null;
+    const moved = [...grouped.keys(), ...now.keys()].filter((k) => grouped!.get(k) !== now.get(k));
+    if (!moved.length) return null;
+    order = null;
+    const all = book.entries();
+    return moved.map((k) => all.find((e) => e.key === k)?.id).find(Boolean) ?? null;
+  }
   const main = () => root.querySelector<HTMLElement>('main');
   const focused = () => { const el = document.activeElement as HTMLElement | null; return (el && root.contains(el) && !dialog?.contains(el) && el.dataset.fk) || null; };
 
@@ -76,8 +145,9 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       weave(old, box, twin);
       return;
     }
-    // Whoever went on to something outside the page meanwhile stays there.
-    const elsewhere = active !== null && active !== document.body && !root.contains(active);
+    // Whoever went on to something outside the page meanwhile stays there. A button
+    // in the message at the foot goes away with it, so what is to come next does.
+    const elsewhere = active !== null && active !== document.body && !root.contains(active) && !(focusNext && active.closest('.toast'));
     const key = focusNext ?? focused(), keys = [...old?.querySelectorAll<HTMLElement>('[data-fk]') ?? []].map((e) => e.dataset.fk!), from = scroll ?? (old && scroller(old).scrollTop);
     if (old) old.replaceWith(next); else root.replaceChildren(next, ...(dialog ? [dialog] : []));
     if (from !== null) scroller(next).scrollTop = from;
@@ -97,7 +167,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     if (!page) return;
     drawn = basis();
     if (reg.step === 'error') { closeDialog(); draw(unread(page)); return; }
-    if (reg.step !== 'ready' || !reg.prefs || BETWEEN.has(phase()) || (page === 'apps' && !order && !week && !patient)) {
+    if (reg.step !== 'ready' || !reg.prefs || BETWEEN.has(phase()) || (page === 'apps' && !order && !names.counted && !patient)) {
       const old = main(), step = reg.step === 'grant' ? 'grant' : 'read';
       if (!old || old.dataset.wait || step === 'grant') { if (old?.dataset.wait !== step) draw(waiting(page, step)); return; }
       // Only the rules are out of reach; someone may go on typing in the search field beside them.
@@ -107,9 +177,26 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       }
       return;
     }
-    if (page === 'apps') order ??= new Map(reg.prefs.apps.map((a) => [matchKey(a), week?.get(catalogKey(a.name)) ?? 0]));
+    let seek: string | null = null;
+    if (page === 'apps') {
+      const now = grouping();
+      seek = regrouped(now);
+      if (!order) { order = new Map(book.entries().map((e) => [e.id, e.seconds])); untimed = !names.counted; }
+      grouped = now;
+      const at = seek === null ? -1 : inList(state()).findIndex((e) => e.id === seek);
+      if (at >= 0) { limit = Math.max(limit, PAGE * Math.ceil((at + 1) / PAGE)); focusNext = `app:${seek}`; }
+      laid = layout(book.entries());
+      // Only what a change has made stale; the times are read anew on their own.
+      void names.want(Infinity);
+    }
     const v = state();
-    draw(page === 'apps' ? appsPage(v, notice) : page === 'settings' ? settingsPage(reg.prefs, tabs(v)[0]!.rows.length, tabs(v).at(-1)!.rows.length, locked(), d.status?.autostartState === 'mismatch', looks, notice, currentAbout()) : consentPage(v, agreed, notice));
+    if (page === 'settings') speech.sync(d.status?.languageChoice, phase());
+    data?.allow(KEPT.has(phase()));
+    if (page !== 'apps') { websites.allow(!locked()); websites.sync(d.status?.websitesRev); }
+    const next = page === 'apps' ? appsPage(v, notice) : null;
+    if (next) suggest.into(next, { tab: tabOf(v).id, query });
+    draw(next ?? (page === 'settings' ? settingsPage(reg.prefs, tabs(v)[0]!.rows.length, tabs(v).at(-1)!.rows.length, locked(), d.status?.autostartState === 'mismatch', beside, notice, currentAbout(), data?.el, websites.el) : consentPage(v, agreed, notice, websites.on())));
+    if (seek !== null) root.querySelector(`[data-fk="${CSS.escape(`app:${seek}`)}"]`)?.scrollIntoView({ block: 'nearest' });
     wantIcons();
   }
   /** What changed by itself waits for whatever is in the user's hand; a change being saved is what that was for. */
@@ -123,6 +210,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     if (page !== 'apps' || !ready()) return;
     const v = state(), now = query ? null : tabOf(v).id;
     root.querySelector('#list')?.replaceWith(list(v));
+    suggest.into(main(), { tab: tabOf(v).id, query });
     // What is found may be in any of them.
     for (const b of root.querySelectorAll<HTMLElement>('[data-dact=tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === now));
     wantIcons();
@@ -138,26 +226,24 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     render();
   }
 
-  /** Seconds of the last seven days per shown name. Without them the rows simply say nothing about time. */
-  async function readWeek(): Promise<void> {
-    const id = visit, to = today(), from = addDays(to, -6), sum = new Map<string, number>();
-    read = Date.now();
-    try {
-      for (let last = to; last >= from;) {
-        const part = parseSums(await d.readSums(from, last), from, last);
-        for (const u of part.days.flatMap((x) => x.uses)) if (u.target.kind === 'app') { const k = catalogKey(u.target.name); sum.set(k, (sum.get(k) ?? 0) + u.seconds); }
-        last = addDays(part.from, -1);
-      }
-      if (id !== visit) return;
-      week = sum;
-    } catch {
-      if (id !== visit) return;
-      patient = true;
-    }
-    if (!order) { refresh(); return; }
-    // The rows stay where they are, and any menu open on one of them stays open.
+  /** The times of every app, and what else the list of names says, read when the page needs them. */
+  function readTimes(): void {
+    clearTimeout(again);
+    again = 0;
+    const id = visit;
+    void names.want().then(() => { if (id === visit && !order && !names.counted) { patient = true; refresh(); } });
+  }
+
+  /** The rows stay where they are, and any menu open on one of them stays open. */
+  function timed(): void {
+    if (page !== 'apps' || !ready()) { if (page === 'apps' && !order) refresh(); return; }
+    // Rows that waited too long for their times are put in order once these are there.
+    if (untimed && names.counted) { order = null; refresh(); return; }
+    const all = book.entries();
+    if (!order || layout(all) !== laid) { refresh(); return; }
+    const spent = new Map(all.map((e) => [e.name, e.seconds]));
     for (const el of root.querySelectorAll<HTMLElement>('.open[data-app]')) {
-      const time = week?.get(catalogKey(el.dataset.app!));
+      const time = spent.get(el.dataset.app!);
       if (time) el.querySelector('.used')!.replaceChildren(dur(time));
     }
   }
@@ -182,8 +268,8 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     agreed = false;
     for (const b of root.querySelectorAll<HTMLElement>('button[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
     const chosen = () => (reg.prefs ? tabs(state())[0]!.rows.length : 0);
-    void save({ scope: { mode } }, () => (mode === 'automatic' ? '用到的都会记录' : chosen() ? `只记录选中的 ${chosen()} 个应用` : '还没选应用，现在什么都不记录'),
-      () => (mode === 'automatic' || chosen() ? undefined : { label: '去选', run: () => go.apps('all') }));
+    void save({ scope: { mode } }, () => (mode === 'automatic' ? said.everything : chosen() ? said.onlyPicked(chosen()) : said.nothingPicked),
+      () => (mode === 'automatic' || chosen() ? undefined : { label: said.goPick, run: () => go.apps('all') }));
   }
 
   // ---------- dialogs ----------
@@ -236,9 +322,9 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     redrawPicker('close-picker');
     try {
       const raw = source === 'file' ? await t.pickApp(ref) : await t.listApps(source, ref);
-      if (source === 'file' && !raw) p.error = '没有选中能认出来的 .exe。';
+      if (source === 'file' && !raw) p.error = said.noExe;
       else p.results = choices(source === 'file' ? [raw] : raw);
-    } catch { p.error = '没读到应用名单，再试一次。'; }
+    } catch { p.error = said.noList; }
     if (id !== visit || picker !== p) return;
     p.pending = false;
     redrawPicker('search', source);
@@ -247,7 +333,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     const p = picker, a = p?.results[i];
     if (!p || !a || p.pending || !reg.scope || reg.scope.option(a, p.action).disabled) return;
     const known: Choice | undefined = reg.scope.saved(a), action: PolicyAction = p.action;
-    void save({ change: known ? { action, id: known.id, exe: known.exe } : { action, id: a.id, exe: a.exe, name: a.name } }, () => `${safeText(a.name, 24)}加好了`);
+    void save({ change: known ? { action, id: known.id, exe: known.exe } : { action, id: a.id, exe: a.exe, name: a.name } }, () => said.added(safeText(a.name, 24)));
   }
 
   // ---------- events ----------
@@ -272,8 +358,8 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
       if (clip && typeof clip.writeText === 'function') {
         void clip.writeText(versionCopyText(aboutInfo)).then(
-          () => toast.say('已复制版本信息'),
-          () => toast.say('没复制上，再试一次'),
+          () => toast.say(said.copied),
+          () => toast.say(said.notCopied),
         );
       }
       return;
@@ -281,8 +367,8 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     if (cmd === 'open-data-dir') {
       if (canOpenDataDir) {
         void t.openDataDir!().then(
-          (ok) => { if (!ok) toast.say('没打开数据目录'); },
-          () => toast.say('没打开数据目录'),
+          (ok) => { if (!ok) toast.say(said.noFolder); },
+          () => toast.say(said.noFolder),
         );
       }
       return;
@@ -291,8 +377,8 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       const key = el.dataset.link;
       if (canOpenLink && (key === 'repo' || key === 'releases')) {
         void t.openLink!(key).then(
-          (ok) => { if (!ok) toast.say('没打开链接'); },
-          () => toast.say('没打开链接'),
+          (ok) => { if (!ok) toast.say(said.noLink); },
+          () => toast.say(said.noLink),
         );
       }
       return;
@@ -306,11 +392,11 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       case 'accept': {
         const paused = reg.prefs!.paused;
         closeDialog();
-        void save({ scope: { mode: 'automatic', accept: ConsentTextVersion } }, () => (paused ? '改好了，现在还暂停着' : '用到的都会记录'));
+        void save({ scope: { mode: 'automatic', accept: ConsentTextVersion } }, () => (paused ? said.stillPaused : said.everything));
         break;
       }
-      case 'apply-autostart': { const on = reg.prefs!.autostart; void save({ autostart: on }, () => (on ? '启动项打开了' : '启动项关掉了')); break; }
-      case 'grant': if (agreed && canStart(reg.prefs!)) { agreed = false; notice = null; const id = visit; void reg.grant().then((why) => { if (why !== undefined && id === visit && page === 'consent') { notice = why ?? '核对一下现在是不是在记录。'; render(); } }); } break;
+      case 'apply-autostart': { const on = reg.prefs!.autostart; void save({ autostart: on }, () => (on ? said.autostartOn : said.autostartOff)); break; }
+      case 'grant': if (agreed && canStart(reg.prefs!)) { agreed = false; notice = null; const id = visit; void reg.grant().then((why) => { if (why !== undefined && id === visit && page === 'consent') { notice = why ?? said.checkRecording; render(); } }); } break;
     }
   }
 
@@ -319,7 +405,7 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     if (!page || !ready()) return;
     if (cmd === 'mode') setMode(el.value as Scope);
     if (cmd === 'agree') { agreed = el.checked; render(); }
-    if (cmd === 'autostart') { const on = el.checked; void save({ autostart: on }, () => (on ? '登录 Windows 后会自动启动' : '不会自动启动了')); }
+    if (cmd === 'autostart') { const on = el.checked; void save({ autostart: on }, () => (on ? said.willStart : said.wontStart)); }
   }
 
   function onInput(e: Event): void {
@@ -350,13 +436,16 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     refresh();
   });
   const offBook = book.listen((name, src) => { if (name && src && page === 'apps') dress(root, name, src); });
+  const offNames = names.listen(timed);
 
   /** Remembers how 应用 is left, and puts the page away. */
   function hide(): void {
     if (!page) return;
     const el = main();
-    if (page === 'apps' && el && !el.dataset.wait) places.set(at, { tab, query, limit, order, scroll: scroller(el).scrollTop, focus: focused() });
+    if (page === 'apps' && el && !el.dataset.wait) places.set(at, { tab, query, limit, order, grouped, scroll: scroller(el).scrollTop, focus: focused() });
     clearTimeout(later);
+    clearTimeout(again);
+    again = 0;
     visit++;
     page = ref = null;
     agreed = patient = false;
@@ -364,6 +453,9 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
     const open = dialog;
     dialog = picker = null;
     open?.remove();
+    suggest.leave();
+    data?.leave();
+    websites.leave();
     root.replaceChildren();
   }
 
@@ -375,37 +467,50 @@ export function createPages(root: HTMLElement, d: Desktop, t: Transport, reg: Re
       page = next;
       at = nav;
       ref = { generation: conn.generation, epoch: conn.epoch };
-      ({ tab, query, limit, order, focus: focusNext, scroll } = places.get(nav) ?? { ...FRESH, tab: first });
+      ({ tab, query, limit, order, grouped, focus: focusNext, scroll } = places.get(nav) ?? { ...FRESH, tab: first });
+      untimed = false;
       reg.ensure();
-      if (next === 'settings') ensureAbout();
+      if (next === 'settings') { ensureAbout(); data?.enter(); }
       render();
       if (next !== 'apps') return;
       const id = visit;
-      void readWeek();
+      readTimes();
       window.setTimeout(() => { if (id === visit && !order) { patient = true; refresh(); } }, PATIENCE);
     },
     /** It was asked for again: the whole of it, from the top. */
     top(): void {
-      if (page === 'apps') { ({ tab, query, limit, order } = FRESH); }
+      if (page === 'apps') { ({ tab, query, limit, order, grouped } = FRESH); }
       scroll = 0;
       render();
     },
+    /** For the page of a phase that stopped on the data: what restores over it. */
+    rescue(offered: boolean, conn: Ref) {
+      if (!data || !(offered || data.busy())) return null;
+      ref = { generation: conn.generation, epoch: conn.epoch };
+      if (!data.rescue.button.isConnected) data.arrive();
+      data.allow(offered);
+      return data.rescue;
+    },
     /** There is a category to be looked at, where there is a list of them. */
     turn(id: string): void { if (page === 'apps') turn(id, 'fill'); },
-    /** The recorded apps that are not in a category, those in none first, the most used first. */
+    /** The listed apps that are not in a category, those in none first, the most used first. */
     others(id: string): string[] {
       if (!reg.prefs || !reg.scope) return [];
-      const rows = tabs(state())[0]!.rows.map((x) => x.a).filter((a) => a.category !== id);
+      const rows = tabs(state())[0]!.rows.filter((e) => listed(e) && e.category !== id);
       return [...rows.filter((a) => a.category === NONE), ...rows.filter((a) => a.category !== NONE)].map((a) => a.name);
     },
     /** Some of the days changed; all of them when an app got another name. */
     changed(days: readonly string[] | 'all'): void {
-      if (page === 'apps' && order && (days === 'all' || (Date.now() - read > AGAIN && dates(addDays(today(), -6), today()).some((x) => days.includes(x))))) void readWeek();
+      if (page !== 'apps') return;
+      if (days === 'all') { void names.want(Infinity); return; }
+      const wait = names.due();
+      if (wait <= 0) readTimes(); else again ||= window.setTimeout(readTimes, wait);
     },
     /** Another background answers: what was read of the last one is gone. */
-    reset(): void { hide(); week = null; },
+    // The website row first: it has to see what was open before the page goes.
+    reset(): void { websites.reset(); hide(); data?.reset(); suggest.reset(); names.reset(); },
     get shown(): string { return page ? (reg.step === 'error' ? 'settings-error' : reg.step === 'ready' ? page : 'settings-loading') : ''; },
     hide,
-    destroy(): void { hide(); life.abort(); offReg(); offBook(); },
+    destroy(): void { hide(); data?.reset(); suggest.destroy(); websites.reset(); life.abort(); offReg(); offBook(); offNames(); unworded(); },
   };
 }

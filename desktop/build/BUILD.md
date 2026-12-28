@@ -64,6 +64,7 @@ export GOMODCACHE npm_config_cache
 ## 构建参数与架构边界说明
 
 - **编译目标**：`GOOS=windows GOARCH=amd64 CGO_ENABLED=0`，固定参数 `-trimpath -buildvcs=false -tags production` 与 `-ldflags "-H windowsgui -s -w -X ohmytai/desktop/internal/launch.Build=<build_id>"`。
+- **浏览器辅助程序**：`cmd/browserhost` 先编译到 `desktop/internal/browsersetup/payload/browserhost.exe`（同样的固定参数，不带 `-X`，也不带 `-H windowsgui`），再嵌进 `OhMyTai.exe`。它特意编成控制台程序：浏览器经 `cmd.exe` 启动它，而 `cmd.exe` 只有对控制台程序才肯定等它结束，后台要顺着 `cmd.exe` 往上找到浏览器；控制台由浏览器以隐藏方式建好，不会出现窗口。构建时用 `pecheck.py` 核对它的子系统（`pecheck-browserhost.json`）。打开“网站”时由程序写到数据目录。它的 SHA-256 记在 `build-manifest.json`。没有这一步编出的 `OhMyTai.exe` 打开开关会提示没弄好。
 - **静态边界校验**：
   - `pecheck.py --expect` 校验 PE32+、`WINDOWS_GUI` 子系统、仅静态导入 `kernel32.dll`、清单 `asInvoker` / `PerMonitorV2` / Common Controls 6 / Windows 10+ 支持及图标/版本资源。
   - 构建脚本同时校验 `internal/ui` 不链接数据库与后台包、`internal/bg` 不链接 Wails，以及 `desktop` 选中的后端模块版本与 `backend/go.mod` 完全一致。

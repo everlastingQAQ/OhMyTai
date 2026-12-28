@@ -17,14 +17,16 @@
    --top --middle --foot of the window; --up, how high the sun or moon stands (0 to 1); --glow, how
    much of its colour the low sun gives away; --stars; --rise and --set. And of what lies in it:
    --ink --grey --low (a grey for a low sun or a starry sky) --more (what the shades of a square end
-   in) --dim --wash --card --toast --main --bold --bolder --solid --mark.
+   in) --wash --card --toast --main --bold --bolder --solid --mark.
    Here is what follows from them, for the window and for a small picture of it. */
 :root, .mini {
   --ink-2: color-mix(in oklab, var(--grey), var(--low) var(--glow));
   --on-sky: color-mix(in oklab, var(--ink-2), var(--ink) calc(var(--glow) * .3));
   --deep: color-mix(in oklab, var(--bold), var(--bolder) var(--glow));
   --live: #35896a;
-  --warm: #a34a26;
+  /* What failed, and the ring around what the keys are on: deeper under a low sun, or lost in its sky. */
+  --warm: color-mix(in oklab, #a34a26, #682a12 min(100%, var(--glow) * 2));
+  --ring: color-mix(in oklab, var(--main), var(--bolder) var(--glow));
   --warm-ink: #7d3a1f;
   --line: color-mix(in srgb, var(--ink) 10%, transparent);
   --empty: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -38,10 +40,10 @@
   --behind: color-mix(in srgb, var(--grey) 36%, transparent);
   /* Behind an app's picture on a coloured bar. */
   --plate: #fbfcfc;
-  /* The hours of daylight behind a chart, and on a thin track along with those of the night. */
+  /* The hours of daylight behind a chart. */
   --lit: color-mix(in srgb, var(--wash) 32%, transparent);
-  --lit-2: color-mix(in srgb, var(--wash) 50%, transparent);
-  --dim-2: color-mix(in srgb, var(--dim) 15%, transparent);
+  /* Saturday and Sunday in a chart of the hours. */
+  --weekend: color-mix(in oklab, var(--c-amber), var(--c-brown) 40%);
   /* What time is spent on (ui/tile.ts names them). In the order new ones get them each is far from the
      one before, also without red or green; no two of all of them are close, but a name always stands beside. */
   --c-lake: #387b92;
@@ -74,8 +76,7 @@
   --behind: rgba(6, 10, 28, .55);
   --plate: #eef3fc;
   --lit: color-mix(in srgb, var(--wash) 13%, transparent);
-  --lit-2: color-mix(in srgb, var(--wash) 18%, transparent);
-  --dim-2: color-mix(in srgb, var(--dim) 34%, transparent);
+  --weekend: var(--c-amber);
   --c-lake: #62aec8;
   --c-amber: #dfb05c;
   --c-violet: #a596dc;
@@ -97,7 +98,7 @@ b { font-weight: 500; }
 button, select, input { font: inherit; color: inherit; background: none; border: 0; }
 button, select { cursor: pointer; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
 .i { display: block; flex: none; width: 20px; height: 20px; }
 .dur { white-space: nowrap; }
 .dur b { font-size: 1.06em; }
@@ -184,8 +185,15 @@ select.cat:focus-visible { border-radius: 15px; }
 .tile.site { border-radius: 50%; }
 .tile img { width: 100%; height: 100%; object-fit: contain; }
 .tile.real { border-radius: 0; overflow: visible; }
+/* Many sites' icons are dark on nothing: each lies on a light ground, by day and by night. */
+.tile.real.web { padding: calc(var(--t) * .09); border-radius: calc(var(--t) * .25); background: var(--plate); }
+/* One that is nearly all light would be lost there (ui/ground.ts): a dark ground, and at night a light edge round it. */
+.tile.real.web.pale { background: #2f343d; }
+.dark .tile.real.web.pale:not(.bar *, .piece *) { box-shadow: 0 0 0 1px rgba(232, 240, 255, .4); }
+/* A ring of the colour that is round it already, where it has one. */
+.bar .tile.real.web, .piece .tile.real.web { padding: 0; }
 /* At night a dark picture has a light edge, or it would melt into the window. */
-.dark .tile.real:not(.bar *) img { filter: drop-shadow(0 0 1px rgba(232, 240, 255, .75)); }
+.dark .tile.real:not(.bar *, .web) img { filter: drop-shadow(0 0 1px rgba(232, 240, 255, .75)); }
 /* On a coloured bar they all get the same light edge; a see-through icon would melt into the colour. */
 .bar .tile { border: 2px solid var(--plate); background-clip: padding-box; }
 .bar .tile.real { border-radius: calc(var(--t) * .25); overflow: hidden; background: var(--plate); }
@@ -228,13 +236,25 @@ nav { display: flex; gap: 4px; margin: 0 16px 0 34px; }
   background: linear-gradient(90deg, transparent calc(var(--pad) + var(--hour) * (var(--rise) - 2.4 - var(--from))), var(--lit) calc(var(--pad) + var(--hour) * (var(--rise) + 3 - var(--from))), var(--lit) calc(var(--pad) + var(--hour) * (var(--set) - 3 - var(--from))), transparent calc(var(--pad) + var(--hour) * (var(--set) + 2.4 - var(--from))));
   mask-image: linear-gradient(to top, transparent, rgba(0, 0, 0, .3) 34px, rgba(0, 0, 0, .8) 74px, #000 110px, rgba(0, 0, 0, .7) calc(var(--plot) * .5 + 74px), transparent); }
 
-.date { display: flex; align-items: center; gap: 6px; min-height: 34px; font-size: 18px; line-height: 28px; }
+.date { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 34px; font-size: 18px; line-height: 28px; }
+/* The arrows and what lies between them stay together. */
+.turns { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .date .seg { margin: 0 14px 0 -4px; }
 /* Wide enough for most, so the arrows stay where they are while one turns. */
 .which { display: flex; justify-content: center; gap: 8px; min-width: 164px; padding: 0 2px; white-space: nowrap; }
-.which b { font-weight: 600; }
+.which b { font-weight: 400; }
+/* The span with today in it: its date in the colour of the theme, a dot under it. */
+.which.current { position: relative; }
+.which.current b { font-weight: 700; color: var(--deep); }
+.which.current::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--deep); }
+.date .ico.gone { visibility: hidden; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .which.of-week { min-width: 208px; }
-.which.of-month, .which.of-year { min-width: 104px; }
+.which.of-month { min-width: 128px; }
+.which.of-year { min-width: 104px; }
+.which.of-range { flex-wrap: wrap; min-width: 0; border-radius: 8px; line-height: 32px; }
+.which.of-range:hover { background: var(--tint); }
+.which.of-range .i { align-self: center; width: 16px; height: 16px; margin-left: -2px; }
 .date .link { margin-left: 8px; font-size: 15px; }
 
 h1 { display: flex; align-items: baseline; gap: 18px; height: var(--big); margin-top: 14px; font: 500 24px/1 var(--round); white-space: nowrap; }
@@ -243,6 +263,9 @@ h1 i { font-size: 30px; letter-spacing: 0; margin: 0 12px 0 6px; }
 .delta { font: 400 16px/1.4 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; color: var(--on-sky); }
 .msg { align-items: flex-end; padding-bottom: 6px; }
 h1 .word { font-size: clamp(30px, 5vw, 56px); letter-spacing: 0; }
+/* The rounded face has the quotation marks of Chinese, a whole letter wide, so
+   an English headline is in the text's faces, the Latin one first. */
+:root:lang(en) h1 .word { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; }
 .msg .btn { margin-bottom: 6px; font: 500 15px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; }
 /* Lines with names in them: air between Latin and Chinese. */
 .say, .note, .toast, .banner, .notice, .ask { text-autospace: normal; }
@@ -258,6 +281,8 @@ h1 .word { font-size: clamp(30px, 5vw, 56px); letter-spacing: 0; }
 .self > .ico { width: 34px; height: 34px; }
 .self > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 28px/40px var(--round); }
 .self > .tile { --t: 40px; }
+.self > .includes { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--on-sky); opacity: .8; }
+.self > .includes.partly { opacity: 1; }
 .self > .btn { margin-left: auto; }
 .self > .btn + .dots { margin-left: 0; }
 .self > .dots { margin-left: auto; }
@@ -295,7 +320,7 @@ h1 .word { font-size: clamp(30px, 5vw, 56px); letter-spacing: 0; }
 .short .fill { border-radius: 6px 6px 0 0; background: var(--hue); }
 .short .tile { top: auto; bottom: calc(100% + 5px); }
 .bar:hover .fill { filter: brightness(1.1); }
-.bar:focus-visible .fill { outline: 2px solid var(--main); outline-offset: 3px; }
+.bar:focus-visible .fill { outline: 2px solid var(--ring); outline-offset: 3px; }
 .own .fill { background: var(--hue); }
 .part .fill { overflow: hidden; background: color-mix(in oklab, var(--hue) 28%, transparent); }
 .part .fill > i { position: absolute; inset: auto 0 0; background: var(--hue); }
@@ -315,8 +340,52 @@ h1 .word { font-size: clamp(30px, 5vw, 56px); letter-spacing: 0; }
 @container (max-width: 700px) { .tick small { font-size: 13px; } .by-year .tick small { font-size: 12px; } .by-year .tick small i { margin: 0 0 0 1px; } }
 @container (max-width: 560px) { .bar .tile, .rule i { display: none; } }
 @container (max-width: 740px) { .early .bar .tile { display: none; } }
-@keyframes rise { from { height: 0; } }
-.grow .fill { animation: rise .55s cubic-bezier(.2, .8, .2, 1); }
+/* A range: names lie centred under their columns, also where they are wider than those; a part of a
+   week or month at an end says below how many days it holds. */
+.ranged .tick { display: flex; flex-direction: column; align-items: center; }
+.tick em { font-style: normal; font-size: 12px; line-height: 18px; color: var(--on-sky); }
+.ranged .bars li:nth-child(even) .tick { display: flex; }
+@container (max-width: 560px) { .ranged .bars li .tick.minor { display: none; } }
+.ranged.by-month.cut { --tick: 46px; }
+.ranged:is(.by-week, .by-year).cut { --tick: 68px; }
+
+/* ---------- a day zoomed into ---------- */
+/* Dragging over a day picks a stretch of it; a finger still scrolls the page. */
+.hours[data-axis] { touch-action: pan-y; user-select: none; }
+.hours[data-axis]:not(.zoomed) .bars, .hours.zoomed .pieces { cursor: crosshair; }
+.hours[data-axis]:focus-visible { outline: 2px solid var(--ring); outline-offset: 8px; border-radius: 8px; }
+.pieces { position: absolute; inset: 0 0 var(--tick); border-bottom: 1px solid var(--line); }
+/* A gap from the next tells two apart, whatever their colours; the briefest use is still a line. */
+.pieces li { position: absolute; bottom: 0; height: 72%; width: max(3px, calc(var(--wide) - 2px)); container-type: inline-size; }
+.piece { position: absolute; inset: 0; width: 100%; outline: 0; text-align: left; }
+.piece .used { position: absolute; inset: 0; }
+/* What holds one visit together across a short pause. */
+.piece .used::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--hue); }
+.piece .used > i { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: min(8px, 25cqw) min(8px, 25cqw) 0 0; background: linear-gradient(var(--hue) 0 46px, color-mix(in oklab, var(--hue) 46%, transparent)); }
+button.piece:hover .used { filter: brightness(1.1); }
+.piece:focus-visible .used { outline: 2px solid var(--ring); outline-offset: 2px; }
+.piece.dulled > * { opacity: .3; }
+.piece .tile { --t: 24px; position: absolute; top: 10px; left: min(8px, calc(50% - var(--t) / 2)); border: 2px solid var(--plate); background-clip: padding-box; }
+.piece .words { position: absolute; top: 46px; left: 5px; max-width: calc(100% - 10px); padding: 3px 7px; border-radius: 7px; background: color-mix(in srgb, var(--card) 90%, transparent); line-height: 17px; white-space: nowrap; }
+.words b, .words small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.words b { font-size: 13px; font-weight: 500; }
+.words small { font-size: 12px; color: var(--ink-2); }
+@container (max-width: 30px) { .piece .tile { display: none; } }
+@container (max-width: 68px) { .piece .words { display: none; } }
+.zoomed > .tick { right: auto; translate: -50%; font-variant-numeric: tabular-nums; }
+.zoomed > .tick.first { translate: 0; }
+.zoomed > .tick.last { translate: -100%; }
+@container (max-width: 560px) { .zoomed > .tick:nth-of-type(even) { display: none; } }
+
+/* the stretch under the button, and its two times */
+.hours.dragging { cursor: ew-resize; }
+.sel { position: absolute; z-index: 2; top: 0; bottom: var(--tick); border: solid var(--ring); border-width: 0 1.5px; background: var(--tint-2); pointer-events: none; }
+.sel b, .hint { padding: 3px 9px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 4px 14px var(--shadow); color: var(--ink); font-size: 13px; line-height: 21px; white-space: nowrap; }
+.sel b { position: absolute; top: -14px; left: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sel.left b { left: auto; right: 0; }
+/* Said once: that the chart can be dragged over. */
+.hint { position: fixed; z-index: 5; top: 0; left: 0; translate: -50%; pointer-events: none; opacity: 0; }
+.hint.show { opacity: 1; transition: opacity .2s; }
 
 /* ---------- under the chart ---------- */
 .below { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 30px 72px; align-content: start; align-items: start; padding: 26px var(--pad) 32px; }
@@ -337,6 +406,8 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
 .tabs button[aria-pressed=true] { background: var(--tint); color: var(--deep); font-weight: 500; }
 .btn.only { height: 28px; padding: 0 6px 0 12px; font-size: 14px; }
 .btn.only .i { margin: 0; }
+.btn.only b { margin-left: 4px; color: var(--deep); font-weight: 600; }
+.btn.only:has(b) { padding-right: 12px; font-variant-numeric: tabular-nums; }
 .rank ol { display: grid; grid-template-columns: 32px fit-content(200px) minmax(0, 1fr); column-gap: 14px; margin-top: 6px; }
 .rank li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; height: 42px; margin: 0 -10px; padding: 0 10px; border-radius: 8px; text-align: left; transition: background .12s; }
@@ -346,6 +417,25 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
 .rank li:first-child .len > i { background: var(--hue); }
 .rest { justify-self: start; margin: 6px 0 0 46px; color: var(--ink-2); }
 .rest[aria-expanded=true] .i { rotate: 180deg; }
+/* A browser opens to its sites under it, indented and smaller, on the same columns so that the bars keep one scale. */
+.rank.split ol { grid-template-columns: 32px fit-content(200px) minmax(0, 1fr) 16px; }
+.fold { grid-column: -2; display: flex; justify-content: center; color: var(--ink-2); }
+.fold .i { width: 16px; height: 16px; margin: 0; }
+[aria-expanded=true] > .fold .i { rotate: 180deg; }
+.sites { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; position: relative; margin-bottom: 6px; }
+.sites::before { content: ''; position: absolute; top: 2px; bottom: 6px; left: 8px; border-left: 1.5px solid var(--line); }
+.sites .row { height: 34px; font-size: 14px; }
+.sites .tile { --t: 22px; margin-left: 18px; }
+.sites .name { padding-left: 8px; font-weight: 400; }
+.sites .rest { grid-column: 1 / -1; margin-top: 2px; font-size: 14px; }
+.rank .sites li .len > i { height: 5px; background: color-mix(in oklab, var(--hue) 62%, var(--foot)); }
+.tile.blank { background: color-mix(in oklab, var(--ink-2) 45%, transparent); }
+.tile.blank .i { width: 18px; height: 18px; }
+/* The apps under a minute open under their row on the same columns. What that row says does not widen the column of
+   the names, which would take from the bars: it takes two lines where the names are short. */
+.rank [data-act=brief] .name { contain: inline-size; min-width: 92px; white-space: normal; line-height: 1.25; }
+.brief { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.rank .brief li .len > i { background: color-mix(in oklab, var(--hue) 62%, var(--foot)); }
 
 /* when one app was used */
 .uses .rest, .line .rest { margin-left: 0; }
@@ -366,17 +456,20 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
 .it small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--ink-2); }
 
 /* a square a day */
-.sq { display: block; min-width: 0; border-radius: 24%; background: var(--empty); transition: scale .12s; }
+.sq { display: block; min-width: 0; border-radius: 38%; background: var(--empty); transition: scale .12s; }
 .sq[data-l="1"] { background: color-mix(in oklab, var(--hue) 36%, var(--foot)); }
 .sq[data-l="2"] { background: color-mix(in oklab, var(--hue) 58%, var(--foot)); }
 .sq[data-l="3"] { background: color-mix(in oklab, var(--hue) 80%, var(--foot)); }
 .sq[data-l="4"] { background: color-mix(in oklab, var(--hue) 94%, var(--more)); }
 .sq[data-l="5"] { background: color-mix(in oklab, var(--hue) 64%, var(--more)); }
-.sq.none { background: none; box-shadow: inset 0 0 0 1px var(--empty); }
+/* The span looked at is bright and full; the other days are faded and drawn a little smaller, which also shows without colour. */
+.sq.on[data-l="0"] { background: color-mix(in srgb, var(--ink) 17%, transparent); }
+.sq:not(.on) { scale: .82; }
+.sq:not(.on, [data-l="0"]) { opacity: .5; }
 .cells button:hover { scale: 1.18; }
-.sq:focus-visible { border-radius: 24%; outline-offset: 1px; }
+.sq:focus-visible { border-radius: 38%; outline-offset: 1px; }
 .past { container-type: inline-size; }
-.wall { --gutter: 24px; --gap: 3px; --pitch: calc((100cqw - var(--gutter) + var(--gap)) / var(--cols)); --s: calc(var(--pitch) - var(--gap)); --g: calc(var(--pitch) - var(--s)); display: grid; grid-template-columns: 1fr auto; row-gap: 5px; margin-top: 8px; }
+.wall { --gutter: 24px; --gap: 4px; --pitch: calc((100cqw - var(--gutter) + var(--gap)) / var(--cols)); --s: calc(var(--pitch) - var(--gap)); --g: calc(var(--pitch) - var(--s)); display: grid; grid-template-columns: var(--gutter) auto; justify-content: start; row-gap: 5px; margin-top: 8px; }
 /* Whole pixels keep every square as sharp and as large as the next. */
 @supports (width: round(down, 1.5px, 1px)) { .wall { --s: round(down, calc(var(--pitch) - var(--gap)), 1px); } }
 .months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--cols), var(--pitch)); height: 20px; margin-right: calc(-1 * var(--g)); font-size: 13px; line-height: 20px; color: var(--on-sky); }
@@ -387,26 +480,46 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
 .names span:nth-child(2) { grid-row: 3; }
 .names span:nth-child(3) { grid-row: 5; }
 .names span:nth-child(4) { grid-row: 7; }
-.cells { grid-column: 2; display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, var(--s)); grid-auto-columns: var(--s); gap: var(--g); isolation: isolate; }
-.cells .on { position: relative; }
-.cells .on::before { content: ""; position: absolute; inset: calc(-1 * var(--g) / 2 - 1px); z-index: -1; border-radius: 1.5px; background: color-mix(in oklab, var(--main) 38%, var(--foot)); }
+.cells { grid-column: 2; display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, var(--s)); grid-auto-columns: var(--s); gap: var(--g); }
 
-/* at which hours */
-.when ol { margin-top: 10px; }
-.when li { display: grid; grid-template-columns: 30px 1fr; gap: 14px; align-items: center; height: 26px; font-size: 14px; }
-.when li > span { color: var(--ink-2); }
-.track { --from: 6; --hour: calc(100% / (24 - var(--from))); position: relative; height: 14px; border-radius: 4px; overflow: hidden;
-  background: linear-gradient(90deg in oklab, var(--dim-2) calc(var(--hour) * (var(--rise) - .5 - var(--from))), var(--lit-2) calc(var(--hour) * (var(--rise) + .5 - var(--from))), var(--lit-2) calc(var(--hour) * (var(--set) - .5 - var(--from))), var(--dim-2) calc(var(--hour) * (var(--set) + .5 - var(--from)))); }
-.night .track { --from: 0; }
-.track i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: var(--hue); }
-.scale { position: relative; height: 22px; margin: 4px 0 0 44px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+/* at which hours; --end is the colour of the weekend beside that of the other days */
+.when { --end: var(--weekend); }
+.when.warm { --end: var(--c-lake); }
+.when .ground { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.scale { position: relative; height: 22px; margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
 .scale span { position: absolute; translate: -50%; white-space: nowrap; }
 .scale span:first-child { translate: 0; }
 .scale span:last-child { translate: -100%; }
-.week7 { display: grid; grid-template-columns: 30px repeat(var(--n), minmax(0, 1fr)); gap: 3px; align-items: center; margin-top: 10px; font-size: 13px; line-height: 1; color: var(--ink-2); }
-.week7 .sq { aspect-ratio: 1; }
-.week7 span { white-space: nowrap; }
-.week7 + .scale { margin-left: 33px; }
+/* A week: one hill of use a day. */
+.hills { --label: 32px; }
+.hills.dated { --label: 52px; }
+.fades { position: absolute; width: 0; height: 0; }
+#hill-day stop { stop-color: var(--hue); }
+#hill-end stop { stop-color: var(--end); }
+.hills ol { margin-top: 6px; }
+.hills li { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); column-gap: 10px; color: var(--hue); border-radius: 6px; }
+.hills li.end { color: var(--end); }
+.hills li[data-tip]:hover { background: var(--tint); }
+.hills li > span { align-self: end; font-size: 13px; line-height: 16px; color: var(--ink-2); white-space: nowrap; }
+.hills li.today > span { font-weight: 700; color: var(--ink); }
+.hills li svg { display: block; width: 100%; height: 29px; overflow: visible; }
+.hills .line { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.hills li.today .line { stroke-width: 2.3; }
+.hills .scale { margin-left: calc(var(--label) + 10px); }
+/* Longer: the average day, weekdays filled and the weekend dotted. */
+.usual .plot { position: relative; height: 130px; margin-top: 12px; }
+.usual svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#usual-fade stop { stop-color: var(--hue); }
+.usual .line { fill: none; stroke: var(--hue); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.usual .line.end { stroke: var(--end); stroke-dasharray: 1 5; }
+.usual .plot > * { position: absolute; }
+.usual .mark { left: 0; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.usual .peak { width: 8px; height: 8px; margin: 0 0 -4px -4px; border-radius: 50%; background: color-mix(in oklab, var(--hue), var(--ink) 45%); }
+.usual b { translate: -50%; font-size: 12.5px; font-weight: 700; line-height: 16px; color: color-mix(in oklab, var(--hue), var(--ink) 25%); white-space: nowrap; }
+.usual b.end { color: color-mix(in oklab, var(--end), var(--ink) 25%); }
+.usual .hits { inset: 0; display: flex; }
+.hits i { flex: 1; border-radius: 4px; }
+.hits i:hover { background: var(--tint); }
 
 /* ---------- floating bits ---------- */
 .tip { position: fixed; z-index: 5; top: 0; left: 0; width: max-content; min-width: 130px; max-width: 320px; padding: 8px 12px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 8px 24px var(--shadow); font-size: 13px; line-height: 21px; translate: -50% calc(-100% - 8px); pointer-events: none; opacity: 0; }
@@ -419,7 +532,33 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
 /* Whatever part of the page is shown now. */
 .host { display: contents; }
 
+/* ---------- dialogs ---------- */
+dialog { margin: auto; padding: 22px 26px 24px; border: 0; border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 24px 64px var(--shadow); }
+dialog::backdrop { background: var(--behind); }
+.ask { width: min(420px, calc(100vw - 32px)); }
+.ask p { margin-top: 10px; }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.ask .acts { justify-content: flex-end; margin-top: 20px; }
+
+/* a month to pick days from */
+.cal { margin-top: 12px; }
+.cal header { display: flex; align-items: center; justify-content: space-between; }
+.cal header span { display: flex; gap: 2px; min-width: 66px; }
+.cal header span:last-child { justify-content: flex-end; }
+.cal header .btn { width: 32px; padding: 0; font-size: 18px; }
+.cal .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 4px; text-align: center; }
+.cal .days i { font-size: 13px; font-style: normal; line-height: 26px; color: var(--ink-2); }
+.cal .days button { height: 30px; border-radius: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cal .days button:hover:enabled:not([aria-pressed=true]) { background: var(--tint); }
+.cal .days button[aria-pressed=true] { background: var(--solid); color: #fff; }
+.cal .days button:disabled { opacity: .55; cursor: default; }
+.range-pick { width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.range-pick .data-range { font-variant-numeric: tabular-nums; }
+
 /* ---------- sizes ---------- */
+@media (max-width: 680px) {
+  dialog { padding: 18px 16px; }
+}
 @media (max-width: 1080px) {
   .below { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 44px; }
 }
@@ -443,32 +582,48 @@ h2 .link { margin-left: auto; font-size: 14px; font-weight: 400; }
   nav { order: 3; width: 100%; margin: 4px 0 0 -9px; }
   h1 { flex-wrap: wrap; gap: 0 10px; height: auto; }
   h1 i { font-size: 20px; margin: 0 8px 0 4px; }
-  .date { flex-wrap: wrap; }
   .date .seg { width: 100%; }
   .bars li:nth-child(even) .tick { display: none; }
   .hours { margin-top: 52px; }
   .hours.margin { margin-left: 6px; }
   .margin .rule span { right: calc(100% + 2px); font-size: 11px; }
   .rank ol { grid-template-columns: 32px minmax(0, 92px) minmax(0, 1fr); column-gap: 10px; }
+  .rank.split ol { grid-template-columns: 32px minmax(0, 92px) minmax(0, 1fr) 16px; }
   .by-week { --tick: 28px; }
   .by-week li:nth-child(even) .tick { display: block; }
   .tick small { display: none; }
 }
+@media (max-width: 480px) {
+  .rank.split ol { grid-template-columns: 32px minmax(0, 92px) minmax(0, 1fr); }
+  /* Names need the room: the arrow of a browser goes into the edge of its row. */
+  .rank.split .row { position: relative; }
+  .fold { position: absolute; top: 0; bottom: 0; right: -5px; align-items: center; }
+  .fold .i { width: 13px; height: 13px; }
+  /* A domain is long: under a browser the name has the room, and there is no bar. */
+  .rank.split .sites { grid-template-columns: 32px minmax(0, 1fr) max-content; }
+  .rank .sites .len > i { display: none; }
+}
 @media (max-width: 400px) {
   .by-month li:not(:nth-child(4n + 1)) .tick { display: none; }
+  /* The English words for the lengths of a span are the longer ones. */
+  :root:lang(en) .date .seg button { padding: 0 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   /* What waits before it changes still waits. */
   *, ::before, ::after { animation: none !important; transition-duration: 0s !important; }
 }
 @media (forced-colors: active) {
-  #root, .track { background: none; }
+  #root { background: none; }
+  .hills .line, .usual .line { stroke: CanvasText; }
   .sky, #root::before, .scene::after, .orb::before { display: none; }
   .bar .fill, .part .fill > i, .rank li:nth-child(n) .len > i, .dot { forced-color-adjust: none; background: CanvasText; }
   /* The shades and colours are what these say. */
-  .sq, .key, .track { forced-color-adjust: none; }
+  .sq, .key { forced-color-adjust: none; }
   .part .fill { background: GrayText; }
+  .piece .used > i, .piece .used::after { forced-color-adjust: none; background: CanvasText; }
+  .piece .words, .sel b, .hint { border: 1px solid; }
   .orb { outline: 1px solid; }
+  .which.current::after { forced-color-adjust: none; background: CanvasText; }
   .to[aria-current]::after, :is(.seg, .tabs) button[aria-pressed=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .btn, .box, .tile, .cat { border: 1px solid; }
+  .btn, .box, .tile, .cat, dialog { border: 1px solid; }
 }

@@ -209,7 +209,10 @@ scene('a day is not shown before its categories are known', { host: { settings: 
     await host.feed('Chat', 600);
     await p.addInitScript(() => {
       const said = window.said = [];
-      new MutationObserver(() => { const now = document.querySelector('.tabs')?.textContent; if (now && now !== said.at(-1)) said.push(now); }).observe(document, { subtree: true, childList: true });
+      new MutationObserver(() => {
+        const now = document.querySelector('.tabs')?.textContent;
+        if (now && now !== said.at(-1)) said.push(now);
+      }).observe(document, { subtree: true, childList: true });
     });
     const days = t.calls('day.read');
     await p.reload();
@@ -218,7 +221,7 @@ scene('a day is not shown before its categories are known', { host: { settings: 
     await p.waitForTimeout(100);
     await free();
     await t.total('20分');
-    assert.deepEqual((await p.evaluate(() => window.said)).map((x) => x.replace(/\d+%/g, '')), ['全部写代码沟通']);
+    assert.deepEqual((await p.evaluate(() => window.said)).map((x) => x.replace(/<?\d+%/g, '')), ['全部写代码沟通']);
   });
 });
 

@@ -137,7 +137,7 @@ function readSums(from, to) {
   for (let d = to; d >= from; d = after(d, -1)) {
     const { runs, uses } = added(d, d === z.today(z.ms) ? (z.ms / 6e4 + 480) % 1440 : 1440), sums = new Map();
     for (const { x: { t }, hour, seconds } of uses) {
-      const key = [at(targets, t.domain ? { Kind: 'site', Name: t.domain } : { Kind: 'app', Name: t.app }), at(categories, t.cat), hour].join();
+      const key = [at(targets, t.domain ? { Kind: 'site', Name: t.domain, App: t.app } : { Kind: 'app', Name: t.app }), at(categories, t.cat), hour].join();
       sums.set(key, (sums.get(key) ?? 0) + seconds);
     }
     if (runs.length) out.push({ date: d, runs, uses: [...sums].flatMap(([key, seconds]) => [...key.split(',').map(Number), seconds]) });

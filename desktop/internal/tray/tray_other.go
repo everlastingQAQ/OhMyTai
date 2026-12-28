@@ -22,6 +22,7 @@ func (t *Tray) Update(v View)       { t.mu.Lock(); t.last = v; t.mu.Unlock() }
 func (t *Tray) ShowStatus()         { t.mu.Lock(); t.shown++; t.mu.Unlock() }
 func (t *Tray) StatusShows() int    { t.mu.Lock(); defer t.mu.Unlock(); return t.shown }
 func (t *Tray) Balloon(_, _ string) {}
+func (t *Tray) Remind(_, _ string)  {}
 func (t *Tray) Available() bool     { return false }
 func (t *Tray) Close()              {}
 

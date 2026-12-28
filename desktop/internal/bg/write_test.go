@@ -11,6 +11,7 @@ import (
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/backend/collector/observe"
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/paths"
 	"ohmytai/desktop/internal/settings"
 	"ohmytai/desktop/internal/supervisor"
@@ -18,15 +19,31 @@ import (
 
 func TestStartupWarningKeepsFailureAndRecovery(t *testing.T) {
 	reason := "write_failed"
-	st := supervisor.Status{Unclean: true, Paused: true, Consent: true, LastExit: &reason, LastLost: 2, LastUnconfirmed: 4}
+	st := supervisor.Status{Phase: supervisor.Paused, Unclean: true, Paused: true, Consent: true, LastExit: &reason, LastLost: 2, LastUnconfirmed: 4}
 	text := startupNotice(st)
-	for _, part := range []string{"写入出错", "丢失 2 秒", "4 秒尚未确认", "暂停", "恢复"} {
+	for _, part := range []string{"写入出错", "丢失 2 秒", "4 秒尚未确认"} {
 		if !strings.Contains(text, part) {
 			t.Fatal(text)
 		}
 	}
-	st.Settings, st.Consent = "reset", false
-	if text = startupNotice(st); !strings.Contains(text, "重新同意") || strings.Contains(text, "恢复") {
+	if strings.Contains(text, "暂停") {
+		t.Fatal("the user's own pause is put down to the last run: " + text)
+	}
+	st.Held = true
+	if text = startupNotice(st); !strings.Contains(text, "丢失 2 秒") || !strings.HasSuffix(text, unsavedPause.In(lang.ZH)) {
+		t.Fatal(text)
+	}
+	st.Phase = supervisor.RecoveryNeed // nothing to press there
+	if text = startupNotice(st); strings.Contains(text, "继续") {
+		t.Fatal(text)
+	}
+	st.Phase, st.Held = supervisor.Paused, false
+	st.Phase, st.Paused = supervisor.Recording, false
+	if text = startupNotice(st); !strings.Contains(text, "丢失 2 秒") || !strings.HasSuffix(text, "已自动继续记录。") {
+		t.Fatal(text)
+	}
+	st.Settings, st.Consent, st.Phase = "reset", false, supervisor.ConsentNeeded
+	if text = startupNotice(st); !strings.Contains(text, "重新同意") || strings.Contains(text, "继续") {
 		t.Fatal(text)
 	}
 }

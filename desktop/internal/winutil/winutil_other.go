@@ -13,6 +13,7 @@ var errPlatform = errors.New("winutil: Windows only")
 func UserSID() (string, error)                    { return "S-1-5-21-0-0-0-" + strconv.Itoa(os.Getuid()), nil }
 func LogonSID() (string, error)                   { return "S-1-5-5-0-0", nil }
 func SessionID() (uint32, error)                  { return 1, nil }
+func UILanguage() string                          { return "zh-CN" }
 func ProcessSession(uint32) (uint32, error)       { return 1, nil }
 func ImagePath() (string, error)                  { return os.Executable() }
 func ProcessImage(uint32) (string, error)         { return "", errPlatform }

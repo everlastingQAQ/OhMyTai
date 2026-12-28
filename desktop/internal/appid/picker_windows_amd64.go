@@ -11,10 +11,11 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/winutil"
 )
 
-func PickFile(path string) *Choice {
+func PickFile(path string, l lang.Lang) *Choice {
 	path = strings.Trim(strings.TrimSpace(path), `"`)
 	exe := filepath.Base(path)
 	if !ValidExe(exe) || !filepath.IsAbs(path) || SharedHost(exe) {
@@ -33,11 +34,11 @@ func PickFile(path string) *Choice {
 	}
 	var hint string
 	id := fileIdentity(u, exe, &hint)
-	return localChoice(id, hint)
+	return localChoice(id, hint, l)
 }
 
-func localChoice(id Identity, hint string) *Choice {
-	choice := SuggestChoice(id, "")
+func localChoice(id Identity, hint string, l lang.Lang) *Choice {
+	choice := SuggestChoice(id, "", l)
 	if choice != nil {
 		choice.Hint = hint
 	}
@@ -46,7 +47,7 @@ func localChoice(id Identity, hint string) *Choice {
 
 // Both lists are requested explicitly from the exception picker. Nothing
 // enumerated is reported to the recorder or cached as activity.
-func Choices(ctx context.Context, source string) []Choice {
+func Choices(ctx context.Context, source string, l lang.Lang) []Choice {
 	out := make([]Choice, 0)
 	seen := map[string]bool{}
 	add := func(v *Choice) {
@@ -73,19 +74,19 @@ func Choices(ctx context.Context, source string) []Choice {
 			if withProcess(pid, w, func(p Process) {
 				var hint string
 				id, _ := inspect(p, &hint)
-				result = localChoice(id, hint)
+				result = localChoice(id, hint, l)
 			}) {
 				add(result)
 			}
 		}
 	case "system":
-		withShell(func() { enumerateApps(ctx, add) })
+		withShell(func() { enumerateApps(ctx, l, add) })
 		for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
 			for _, bits := range []uint32{registry.WOW64_64KEY, registry.WOW64_32KEY} {
 				if ctx.Err() != nil {
 					break
 				}
-				appPaths(ctx, root, bits, add)
+				appPaths(ctx, root, bits, l, add)
 			}
 		}
 	}
@@ -95,7 +96,7 @@ func Choices(ctx context.Context, source string) []Choice {
 	return out
 }
 
-func appPaths(ctx context.Context, root registry.Key, bits uint32, add func(*Choice)) {
+func appPaths(ctx context.Context, root registry.Key, bits uint32, l lang.Lang, add func(*Choice)) {
 	k, err := registry.OpenKey(root, `Software\Microsoft\Windows\CurrentVersion\App Paths`, registry.ENUMERATE_SUB_KEYS|bits)
 	if err != nil {
 		return
@@ -117,12 +118,12 @@ func appPaths(ctx context.Context, root registry.Key, bits uint32, add func(*Cho
 		sub.Close()
 		// Do not expand environment variables or parse command lines.
 		if err == nil {
-			add(PickFile(value))
+			add(PickFile(value, l))
 		}
 	}
 }
 
-func enumerateApps(ctx context.Context, add func(*Choice)) {
+func enumerateApps(ctx context.Context, l lang.Lang, add func(*Choice)) {
 	var folder, items *object
 	hr, _, _ := knownFolder.Call(uintptr(unsafe.Pointer(windows.FOLDERID_AppsFolder)), 0, 0,
 		uintptr(unsafe.Pointer(&itemID)), uintptr(unsafe.Pointer(&folder)))
@@ -142,12 +143,12 @@ func enumerateApps(ctx context.Context, add func(*Choice)) {
 		if !items.call(3, 1, uintptr(unsafe.Pointer(&item)), uintptr(unsafe.Pointer(&fetched))) || item == nil {
 			return
 		}
-		add(itemChoice(item))
+		add(itemChoice(item, l))
 		item.release()
 	}
 }
 
-func itemChoice(item *object) *Choice {
+func itemChoice(item *object, l lang.Lang) *Choice {
 	properties := item.query(&item2ID)
 	if properties == nil {
 		return nil
@@ -155,9 +156,9 @@ func itemChoice(item *object) *Choice {
 	defer properties.release()
 	id := properties.property(&modelKey)
 	if family, app, ok := strings.Cut(id, "!"); ok && family != "" && app != "" {
-		return SuggestChoice(Package(id, ""), item.displayName())
+		return SuggestChoice(Package(id, ""), item.displayName(), l)
 	}
 	// Shortcut targets are reduced with the same file identity as the
 	// manual picker. Ignore non-executable or unresolved entries.
-	return PickFile(properties.property(&linkKey))
+	return PickFile(properties.property(&linkKey), l)
 }

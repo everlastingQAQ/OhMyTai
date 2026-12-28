@@ -3,22 +3,35 @@
 // that is checked and at least as new as the last accepted write, so nothing
 // old is ever shown. A write whose answer got lost is never sent again.
 
+import { both, words } from '../i18n/words.ts';
 import { catalogScope, preferences, revision, type CatalogScope, type Patch, type Preferences } from './catalog.ts';
 import { ConsentTextVersion, HostError, type Desktop } from './host.ts';
 
 export type Step = 'read' | 'save' | 'grant' | 'ready' | 'error';
 
+const t = words({
+  conflict: both('设置刚刚变了，核对一下现在的范围再试。', 'The settings just changed. Check what’s recorded and try again.'),
+  noApps: both('先选好要记录的应用。', 'Pick the apps to record first.'),
+  invalid: both('这样改不行，检查一下名字和应用范围。', 'That change isn’t allowed. Check the names and what’s recorded.'),
+  storage: both('没能保存设置，过一会儿再试。', 'Couldn’t save the settings. Try again later.'),
+  unavailable: both('现在改不了设置，过一会儿再试。', 'Settings can’t be changed now. Try again later.'),
+  timeout: both('不确定有没有改成，核对一下现在的设置。', 'Not sure the change was made. Check the current settings.'),
+  busy: both('后台正忙，过一会儿再试。', 'OhMyTai is busy. Try again later.'),
+  unmade: both('没有改成，核对一下现在的设置。', 'The change wasn’t made. Check the current settings.'),
+  unread: both('改好了，但没读到现在的设置。', 'Changed, but the current settings couldn’t be loaded.'),
+});
+
 /** Why a write did not go through, or could not be confirmed. */
-const WHY: Record<string, string> = {
-  conflict: '设置刚刚变了，核对一下现在的范围再试。',
-  no_apps: '先选好要记录的应用。',
-  invalid: '这样改不行，检查一下名字和应用范围。',
-  storage: '没能保存设置，过一会儿再试。',
-  unavailable: '现在改不了设置，过一会儿再试。',
-  timeout: '不确定有没有改成，核对一下现在的设置。',
-  busy: '后台正忙，过一会儿再试。',
+const WHY: Record<string, () => string> = {
+  conflict: () => t.conflict,
+  no_apps: () => t.noApps,
+  invalid: () => t.invalid,
+  storage: () => t.storage,
+  unavailable: () => t.unavailable,
+  timeout: () => t.timeout,
+  busy: () => t.busy,
 };
-const why = (e: unknown) => (e instanceof HostError && WHY[e.code]) || '没有改成，核对一下现在的设置。';
+const why = (e: unknown) => (e instanceof HostError && WHY[e.code]?.()) || t.unmade;
 
 export class Registry {
   step: Step = 'read';
@@ -119,7 +132,7 @@ export class Registry {
     }
     await this.read(id, min, true);
     if (!this.live(id)) return undefined;
-    return failed ?? (this.step === 'ready' ? null : '改好了，但没读到现在的设置。');
+    return failed ?? (this.step === 'ready' ? null : t.unread);
   }
 
   /** The user agreed to what this copy shows. */

@@ -184,7 +184,7 @@ func TestSessionBoundCallsEventsAndRetries(t *testing.T) {
 	if _, e := l.CallFor(context.Background(), "status.get", nil, cur); e != nil {
 		t.Fatal(e)
 	}
-	c.PushFocus()
+	c.PushFocus(1)
 	waitFor(t, func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -257,5 +257,54 @@ func TestExitReceiptClosesOnlyTheCurrentLink(t *testing.T) {
 	defer w.mu.Unlock()
 	if len(w.evs) != 1 || w.evs[0].N != "app.exiting" {
 		t.Fatal("acknowledged before delivering the exit event")
+	}
+}
+
+// The page cannot name a file: only the window's own dialog gives the path of a
+// data job, and the job goes over the connection the dialog was opened for.
+func TestPickedFiles(t *testing.T) {
+	w, l := newWorld(t, "b")
+	if err := l.Start(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, m := range []string{"data.backup", "data.export", "data.inspect"} {
+		if _, e := l.Call(ctx, m, json.RawMessage(`{"path":"/x"}`)); e == nil || e.Code != ipc.CodeBadRequest {
+			t.Fatal(m, "from the page:", e)
+		}
+	}
+	asked := 0
+	pick := func(path string) func() string { return func() string { asked++; return path } }
+	ref := l.Info().Ref
+	for _, m := range []string{"status.get", "data.restore"} {
+		if _, e := l.Picked(ctx, m, nil, ref, pick("/x")); e == nil || e.Code != ipc.CodeBadRequest || asked != 0 {
+			t.Fatal(m, e, asked)
+		}
+	}
+	if r, e := l.Picked(ctx, "data.backup", nil, ref, pick("")); r != nil || e != nil || asked != 1 {
+		t.Fatal("nothing picked:", string(r), e, asked)
+	}
+	if r, e := l.Picked(ctx, "data.backup", nil, ref, pick("/x")); e != nil || string(r) != `{"m":"data.backup"}` {
+		t.Fatal(string(r), e)
+	}
+	old := ref
+	(<-w.conns).Close()
+	waitFor(t, func() bool { return w.last().State == Connected && w.last().Generation == 2 })
+	if _, e := l.Picked(ctx, "data.export", nil, old, pick("/x")); e == nil || asked != 2 {
+		t.Fatal("a dialog for a connection that is gone:", e, asked)
+	}
+	// Replaced while the dialog was open.
+	<-w.conns
+	_, e := l.Picked(ctx, "data.export", nil, l.Info().Ref, func() string {
+		last := l.Info().Generation
+		l.mu.Lock()
+		c := l.c
+		l.mu.Unlock()
+		c.Close()
+		waitFor(t, func() bool { return l.Info().Generation > last && l.Info().State == Connected })
+		return "/x"
+	})
+	if e == nil || e.Code != ipc.CodeDisconnected {
+		t.Fatal(e)
 	}
 }

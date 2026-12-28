@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/pause"
 	"ohmytai/desktop/internal/settings"
 )
 
@@ -36,6 +37,9 @@ func (s *Supervisor) ConsentGrant(rev uint64, version int) (uint64, *ipc.Error) 
 }
 func (s *Supervisor) SetPaused(paused bool, rev uint64) (PauseResult, *ipc.Error) {
 	return s.local().SetPaused(paused, rev)
+}
+func (s *Supervisor) PauseFor(choice pause.Choice, rev uint64) (PauseResult, *ipc.Error) {
+	return s.local().PauseFor(choice, rev)
 }
 func (s *Supervisor) SettingsUpdate(rev uint64, patch Patch) (UpdateResult, *ipc.Error) {
 	return s.local().SettingsUpdate(rev, patch)
@@ -89,6 +93,24 @@ type pendingGrant struct {
 	done    chan *ipc.Error
 }
 
+// A grant is saved paused, so that nothing left behind by one that is
+// canceled or cut short can record. This saves the accepted one.
+func (s *Supervisor) saveAccepted() {
+	s.mu.Lock()
+	set, unsafe := s.set.Clone(), s.storageUnsafe
+	s.mu.Unlock()
+	if !unsafe {
+		if saved, err := s.save(set); err == nil {
+			s.mu.Lock()
+			s.set = saved
+			s.mu.Unlock()
+			s.clearUnsaved()
+			return
+		}
+	}
+	s.markUnsaved(false)
+}
+
 // A canceled save may already have replaced the file. Restore the last
 // accepted preference with a fresh revision. A failed rollback leaves the
 // previous safe preference in memory for retry and the run marker in place.
@@ -100,7 +122,7 @@ func (s *Supervisor) rollback(rev uint64) {
 	var saved settings.Settings
 	err := errUnsafeStorage
 	if !unsafe {
-		saved, err = s.d.Settings.Save(previous)
+		saved, err = s.save(previous)
 	}
 	s.mu.Lock()
 	if err == nil {
@@ -110,7 +132,7 @@ func (s *Supervisor) rollback(rev uint64) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		s.markUnsaved()
+		s.markUnsaved(true) // what is on disk was never accepted
 	} else {
 		s.clearUnsaved()
 	}

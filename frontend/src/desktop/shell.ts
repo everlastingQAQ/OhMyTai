@@ -5,17 +5,24 @@
 
 import { createMemory, mount, type AppHandle } from '../app.ts';
 import { createRecorder, type Recorder } from '../capture.ts';
+import type { PauseFor } from '../data/source.ts';
+import { language, onLanguage } from '../i18n/lang.ts';
+import { both, words } from '../i18n/words.ts';
 import { localDate } from '../data/time.ts';
 import { h } from '../ui/dom.ts';
 import type { Sky } from '../ui/light.ts';
 import { createToast } from '../ui/toast.ts';
 import { drawBar, type Tab } from '../ui/topbar.ts';
-import { entry, push } from '../ui/trail.ts';
+import { amend, entry, push, settled } from '../ui/trail.ts';
 import type { Tab as AppsTab } from './apps-view.ts';
 import { createBook } from './book.ts';
+import { createSiteIcons } from './site-icons.ts';
 import { createDeeds } from './deeds.ts';
+import { createEditDeeds } from './edit-deeds.ts';
+import { createEdits } from './edits.ts';
 import { BETWEEN, dateIn, Desktop, type ConnInfo, type Status, type Transport } from './host.ts';
 import { createLooks, keeper } from './looks.ts';
+import { createNames } from './names.ts';
 import { createPages } from './pages.ts';
 import { bannerRows, banners, message, MOUNTED, SETTINGS, statusPage, type Banner } from './panel.ts';
 import { Registry } from './registry.ts';
@@ -34,6 +41,21 @@ export interface DesktopHandle {
   destroy(): void;
 }
 
+const said = words({
+  notSaved: both('没存住，再试一次', 'Couldn’t save that. Try again'),
+  restored: both('恢复好了', 'Backup restored'),
+  // These three end a sentence of deeds.ts.
+  onStart: both('开始以后', 'once you start'),
+  onResume: both('继续以后', 'once you resume'),
+  fromNow: both('现在起', 'from now on'),
+  noSync: both('没能和后台对上', 'Couldn’t sync with OhMyTai'),
+  retry: both('重试', 'Try again'),
+  connecting: both('正在连接…', 'Connecting…'),
+  stillThere: both('没关掉，再点一次试试', 'That didn’t close. Click again'),
+  lost: both('连接断开了', 'Connection lost'),
+  notYet: both('还没连上后台', 'Not connected yet'),
+});
+
 /** New settings that take longer than this to apply get a word about it. */
 const BLINK = 700;
 /** Rules that could not be read are asked for again after this long. */
@@ -51,18 +73,35 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
   root.replaceChildren(bar, notes, content, toast.el);
 
   const d = new Desktop(t, { clock, onSyncError: () => { syncError = true; render(); } });
-  const reg = new Registry(d), book = createBook(d, reg), memory = createMemory();
+  // Before anything that words itself again on this: what is on show was worded
+  // in the other language, and the list of names holds some the background made.
+  const unworded = onLanguage(() => {
+    toast.hide();
+    lastLines = '';
+    bar.dataset.is = '';
+    names.reset();
+    amend('lang', language());
+  });
+  const reg = new Registry(d), names = createNames(d, reg), book = createBook(d, reg, names), memory = createMemory(), sites = createSiteIcons(d);
   const today = () => { try { return dateIn(d.table, clock()); } catch { return localDate(clock()); } };
-  const looks = opts.sky ? createLooks(opts.sky, keeper(t, () => toast.say('没存住，再试一次'))) : null;
-  const pages = createPages(ownBox, d, t, reg, book, today, toast, { app: openApp, apps: (tab) => openOwn('apps', tab) }, looks);
+  const looks = opts.sky ? createLooks(opts.sky, keeper(t, () => toast.say(said.notSaved))) : null;
+  const restored = () => {
+    void t.savedLook?.().then((kept) => { if (kept && !destroyed) looks?.wear(kept); }).catch(() => {});
+    // 设置 says so itself; elsewhere the page has changed under the question.
+    if (view !== 'settings') toast.say(said.restored);
+  };
+  const pages = createPages(ownBox, d, t, reg, book, names, today, toast, { app: openApp, apps: (tab) => openOwn('apps', tab), restored }, looks?.el ?? null, root);
   const deeds = createDeeds(content, book, toast, {
     renamed: (from, to) => app?.renamed(from, to),
     // Its page has nothing more to do; where it was opened from the time it had is still there.
     off: (name) => { if (view === 'day' && app?.state.app === `app:${name}`) app.back(); },
-    when: () => (d.status?.phase === 'consent_needed' ? '开始以后' : d.status?.paused ? '继续以后' : '现在起'),
+    when: () => (d.status?.phase === 'consent_needed' ? said.onStart : d.status?.paused ? said.onResume : said.fromNow),
     category: (id) => pages.turn(id),
     others: (id) => pages.others(id),
+    read: async () => { await names.want(Infinity); return names.counted; },
   });
+  const edits = createEdits(d);
+  const editDeeds = createEditDeeds(content, { edits, book, names, toast, aim: (keys) => app?.aim(keys) });
 
   let conn: ConnInfo | null = null;
   let app: AppHandle | null = null;
@@ -110,13 +149,14 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
   /** The day pages, made when they are first needed. */
   function day(): AppHandle {
     return app ??= mount(dayBox, {
-      source: d.source(), book, memory, onPage: (from) => { under = from; top(); },
+      source: d.source(), book, sites, edits, memory, onPage: (from) => { under = from; top(); },
       ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.refreshMs !== undefined ? { refreshMs: opts.refreshMs } : {}),
     });
   }
   /** Shows one of the day pages; `open` says which. */
   function toDay(open: (a: AppHandle) => void): void {
     deeds.close();
+    editDeeds.close();
     pages.hide();
     view = 'day';
     put(dayBox);
@@ -126,6 +166,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
   }
   function toOwn(next: 'apps' | 'settings', first?: AppsTab): void {
     if (view !== next) deeds.close();
+    editDeeds.close();
     app?.sleep();
     view = next;
     put(ownBox);
@@ -150,6 +191,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
 
   function unmount(): void {
     deeds.close();
+    editDeeds.close();
     app?.destroy();
     app = null;
   }
@@ -191,8 +233,8 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
       unmount();
       top(null);
       content.replaceChildren(syncError
-        ? message('没能和后台对上', '', {}, h('div', { class: 'acts' }, h('button', { class: 'btn solid', 'data-dact': 'resync', 'data-fk': 'resync' }, '重试')))
-        : message('正在连接…', ''));
+        ? message(said.noSync, '', {}, h('div', { class: 'acts' }, h('button', { class: 'btn solid', 'data-dact': 'resync', 'data-fk': 'resync' }, said.retry)))
+        : message(said.connecting, ''));
       shown = 'connecting';
       return;
     }
@@ -214,7 +256,11 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
     pages.hide();
     unmount();
     top();
-    content.replaceChildren(statusPage(s));
+    const rescue = conn ? pages.rescue(!!s.restorable, conn) : null;
+    // The page is drawn anew with each status: the keyboard stays where it was.
+    const held = content.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.fk : undefined;
+    content.replaceChildren(statusPage(s, rescue));
+    if (held) content.querySelector<HTMLElement>(`[data-fk="${held}"]`)?.focus({ preventScroll: true });
     shown = s.phase;
   }
 
@@ -231,7 +277,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
     const b = id ? shownLines.find((x) => x.id === id) : undefined;
     if (!id || !b?.dismiss || dismissing.has(id)) return;
     const prevIds = [...notes.querySelectorAll<HTMLButtonElement>('button[data-dismiss]')].map((x) => x.dataset.dismiss!);
-    if (!canEdit()) { toast.say('没关掉，再点一次试试'); return; }
+    if (!canEdit()) { toast.say(said.stillThere); return; }
     const life = d.signal;
     const ac = new AbortController();
     const timer = window.setTimeout(() => ac.abort(), 2500);
@@ -244,7 +290,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
       render();
       if (!shownLines.some((x) => x.id === id)) focusAfterDismiss(prevIds, prevIds.indexOf(id));
     } catch {
-      if (live(life)) toast.say('没关掉，再点一次试试');
+      if (live(life)) toast.say(said.stillThere);
     } finally {
       clearTimeout(timer);
       dismissing.delete(id);
@@ -257,7 +303,13 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
     if (el.dataset.dismiss) { await dismiss(el); return; }
     const page = el.dataset.page as Tab | undefined;
     if (page) { if (page === 'time') openTime(); else openOwn(page); return; }
-    if (el.dataset.act === 'pause') { void rec?.toggle(); return; }
+    // With `popovertarget` the button only opens the choices.
+    if (el.dataset.act === 'pause') { if (!el.hasAttribute('popovertarget')) void rec?.toggle(); return; }
+    if (el.dataset.act === 'pause-for') {
+      el.closest<HTMLElement>('[popover]')?.hidePopover();
+      void rec?.toggle((el.dataset.for || undefined) as PauseFor | undefined);
+      return;
+    }
     switch (el.dataset.dact) {
       case 'resync': await connect(); return;
       case 'reconnect': await t.reconnect(); return;
@@ -268,7 +320,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
   }
 
   const life = new AbortController(), on = { signal: life.signal };
-  root.addEventListener('click', (e) => void onClick(e), on);
+  root.addEventListener('click', (e) => settled(() => { if (!destroyed) void onClick(e); }), on);
   addEventListener('popstate', () => {
     if (conn?.state !== 'connected') { view = place(); return; }
     const next = place();
@@ -279,9 +331,10 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
   // ---------- the background ----------
   const offStatus = d.onStatus((s: Status) => {
     render();
+    edits.follow();
     reg.follow();
     // A pause from the tray or another window: the state is read again.
-    const cap = `${s.phase}/${s.paused}/${s.captureRev}`;
+    const cap = `${s.phase}/${s.paused}/${s.captureRev}/${s.resumes ?? ''}`;
     if (cap !== lastCapture && !BETWEEN.has(s.phase)) { lastCapture = cap; void rec?.read(); }
   });
   async function connect(): Promise<void> {
@@ -317,9 +370,9 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
         unmount();
         reg.reset();
         if (old) content.replaceChildren(old);
-        else if (own) { content.replaceChildren(message('连接断开了', '')); shown = 'connecting'; }
+        else if (own) { content.replaceChildren(message(said.lost, '')); shown = 'connecting'; }
       }
-      if (!content.firstChild) content.replaceChildren(message('还没连上后台', ''));
+      if (!content.firstChild) content.replaceChildren(message(said.notYet, ''));
       top();
       content.setAttribute('inert', '');
       content.classList.add('stale');
@@ -334,6 +387,7 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
     pages.reset();
     unmount();
     reg.reset();
+    edits.reset();
     dropRec();
     lastCapture = '';
     syncError = false;
@@ -346,6 +400,8 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
     }
     if (!live(session)) return;
     render();
+    // The first status may have come before the session could be asked.
+    edits.follow();
     requestAnimationFrame(() => {
       if (live(session)) void d.call('ui.ready').catch(() => {});
     });
@@ -375,11 +431,14 @@ export async function startDesktop(root: HTMLElement, t: Transport, opts: Deskto
       offConn?.();
       offDays();
       offReg();
+      unworded();
       dropRec();
       unmount();
       deeds.destroy();
+      editDeeds.destroy();
       pages.destroy();
       book.stop();
+      sites.stop();
       toast.hide();
       d.destroy();
       root.replaceChildren();

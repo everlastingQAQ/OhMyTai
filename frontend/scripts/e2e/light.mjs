@@ -15,7 +15,7 @@ async function winter(p, time, look = '') {
 async function through(p, scroll, look) {
   for (const where of ['day', 'week', 'month', 'year', 'app']) {
     if (where !== 'day') await press(p, `by:${where === 'app' ? 'week' : where}`);
-    if (where === 'app') { await p.locator('.rank .row').first().click(); await at(p, 'app'); }
+    if (where === 'app') { await p.locator('.rank .row[data-app]').first().click(); await at(p, 'app'); }
     // Out of the way: what lies under the mouse has a look of its own.
     await p.mouse.move(3, 300);
     for (const y of [0, scroll]) {
@@ -63,7 +63,7 @@ for (const [name, times] of [['in the small hours', ['00:20', '05:40']], ['at da
 // Whichever colours were chosen: test/tint.test.ts goes through all of them, here are the ones furthest off.
 for (const tint of ['60-150', '125-100', '265-150', '350-150', '0-0']) check(`every word can be read in other colours, on every page: ${tint}`, async () => {
   const p = await page(1280, 769, { reducedMotion: 'reduce' });
-  for (const [time, mode] of [['07:06', 'sky'], ['12:00', 'day'], ['17:00', 'sky'], ['23:50', 'night']]) {
+  for (const [time, mode] of [['07:06', 'sky'], ['12:00', 'day'], ['03:00', 'dusk'], ['17:00', 'sky'], ['23:50', 'night']]) {
     await winter(p, time, `${mode}.${tint}.${tint}`);
     await through(p, 330, (where) => readable(p, `${where}, ${mode} at ${time}`));
   }
@@ -74,7 +74,7 @@ for (const time of ['00:20', '07:06', '12:00', '16:54', '17:00', '21:30']) check
   await winter(p, time);
   await press(p, 'by:week');
   for (const what of ['.to', '.brand', '#rec', '.seg [aria-pressed=true]', '.seg button', '.date .ico', '.tabs button', '.tabs [aria-pressed=true]', '.rank .row', '.uses .row']) {
-    if (what === '.uses .row') { await p.locator('.rank .row').first().click(); await at(p, 'app'); }
+    if (what === '.uses .row') { await p.locator('.rank .row[data-app]').first().click(); await at(p, 'app'); }
     const spot = p.locator(what).first();
     await spot.evaluate((e) => { const r = document.querySelector('#root'); r.scrollTop += e.getBoundingClientRect().top - 12; });
     await spot.hover({ force: true });

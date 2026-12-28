@@ -10,7 +10,9 @@ import (
 
 	"ohmytai/backend/activity"
 	"ohmytai/backend/activity/dayview"
+	"ohmytai/backend/collector"
 	"ohmytai/desktop/internal/ipc"
+	"ohmytai/desktop/internal/pause"
 	"ohmytai/desktop/internal/settings"
 )
 
@@ -38,11 +40,11 @@ func (c Control) ConsentGrant(statusRev uint64, textVersion int) (uint64, *ipc.E
 			return nil, ipc.E(ipc.CodeNoApps, false)
 		}
 		set.Consent = settings.Consent{Granted: true, At: s.d.Now().Format(time.RFC3339), TextVersion: settings.ConsentTextVersion}
-		set.Paused = false
+		set.Paused = true // until the grant is accepted (saveAccepted)
 		if revoked := c.expired(); revoked != nil {
 			return nil, revoked
 		}
-		saved, err := s.d.Settings.Save(set)
+		saved, err := s.save(set)
 		if err != nil {
 			return nil, ipc.E(ipc.CodeStorage, true)
 		}
@@ -83,81 +85,53 @@ type PauseResult struct {
 	Paused     bool   `json:"paused"`
 	CaptureRev uint64 `json:"captureRev"`
 	Saved      bool   `json:"saved"`
+	// Resumes says when the pause ends; empty: it has no end.
+	Resumes string `json:"resumes,omitempty"`
 }
 
-// SetPaused applies a pause preference with a captureRev precondition.
+// SetPaused applies a pause preference with a captureRev precondition: a
+// pause without an end, or going on.
+func (c Control) SetPaused(paused bool, baseRev uint64) (PauseResult, *ipc.Error) {
+	return c.setPaused(paused, pause.Open, baseRev)
+}
+
+// PauseFor is a pause of the length chosen, also while already paused.
+func (c Control) PauseFor(choice pause.Choice, baseRev uint64) (PauseResult, *ipc.Error) {
+	if !choice.Valid() {
+		return PauseResult{}, ipc.E(ipc.CodeBadRequest, false)
+	}
+	return c.setPaused(true, choice, baseRev)
+}
+
 // Pause revokes samples first and then saves; a failed save keeps the pause
 // (saved:false, retried). Resume saves first and resumes only on success.
-func (c Control) SetPaused(paused bool, baseRev uint64) (PauseResult, *ipc.Error) {
+func (c Control) setPaused(paused bool, choice pause.Choice, baseRev uint64) (PauseResult, *ipc.Error) {
 	s := c.sup
 	v, e := c.call(func() (any, *ipc.Error) {
 		s.mu.Lock()
 		ph, cur, crev, sess := s.st.Phase, s.st.Paused, s.st.CaptureRev, s.sess
-		unsaved := s.unsaved
+		unsaved, ending := s.unsaved, s.end != nil
 		s.mu.Unlock()
 		if !in(ph, Recording, Paused) || sess == nil {
 			return nil, ipc.Unavailable(ph)
 		}
-		if paused == cur {
+		if paused == cur && choice == pause.Open && (!paused || !ending) {
 			return PauseResult{Paused: cur, CaptureRev: crev, Saved: !unsaved}, nil
 		}
 		if baseRev != crev {
 			return nil, &ipc.Error{Code: ipc.CodeConflict, Extra: map[string]any{"captureRev": crev, "paused": cur}}
 		}
-		s.mu.Lock()
-		set := s.set.Clone()
-		s.mu.Unlock()
-		set.Paused = paused
 		if revoked := c.expired(); revoked != nil {
 			return nil, revoked
 		}
-		if paused {
-			sess.Pause()
-			s.art.clear()
-			s.icons.bump()
-			s.prefetch.reset()
-			saved, err := s.d.Settings.Save(set)
-			s.mu.Lock()
-			s.set.Paused = true
-			if err == nil {
-				s.set = saved
+		if !paused {
+			out, e := s.resumeRecording(c)
+			if e != nil {
+				return nil, e
 			}
-			s.mu.Unlock()
-			if err != nil {
-				s.markUnsaved()
-			} else {
-				s.clearUnsaved()
-			}
-			var out PauseResult
-			s.update(func(st *Status) {
-				st.Paused, st.Phase = true, Paused
-				st.CaptureRev++
-				out = PauseResult{Paused: true, CaptureRev: st.CaptureRev, Saved: err == nil}
-			})
 			return out, nil
 		}
-		saved, err := s.d.Settings.Save(set)
-		if err != nil {
-			return nil, ipc.E(ipc.CodeStorage, true)
-		}
-		s.mu.Lock()
-		if revoked := c.expired(); revoked != nil {
-			s.mu.Unlock()
-			s.rollback(saved.Rev)
-			return nil, revoked
-		}
-		sess.Resume()
-		s.set = saved
-		s.mu.Unlock()
-		s.clearUnsaved()
-		var out PauseResult
-		s.update(func(st *Status) {
-			st.Paused, st.Phase = false, Recording
-			s.clearLastRunLocked(st)
-			st.CaptureRev++
-			out = PauseResult{Paused: false, CaptureRev: st.CaptureRev, Saved: true}
-		})
-		return out, nil
+		return s.startPause(choice, sess), nil
 	})
 	if e != nil {
 		return PauseResult{}, e
@@ -165,11 +139,87 @@ func (c Control) SetPaused(paused bool, baseRev uint64) (PauseResult, *ipc.Error
 	return v.(PauseResult), nil
 }
 
-func (s *Supervisor) markUnsaved() {
+// startPause runs on the loop.
+func (s *Supervisor) startPause(choice pause.Choice, sess *collector.Session) PauseResult {
+	s.mu.Lock()
+	set := s.set.Clone()
+	s.mu.Unlock()
+	set.Paused = true
+	sess.Pause()
+	s.holdPause(true) // a kill from here on starts paused
+	s.art.clear()
+	s.icons.bump()
+	s.prefetch.reset()
+	s.dropEnd() // of the pause before
+	saved, err := s.save(set)
+	s.mu.Lock()
+	s.set.Paused = true
+	if err == nil {
+		s.set = saved
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.markUnsaved(true)
+	} else {
+		if s.d.Zone != nil {
+			loc, _ := s.d.Zone.Current()
+			if end, ok := pause.New(choice, s.d.Now(), loc); ok {
+				s.keepEnd(end, saved)
+			}
+		}
+		s.clearUnsaved()
+	}
+	var out PauseResult
+	s.update(func(st *Status) {
+		st.Paused, st.Phase = true, Paused
+		st.Overdue, st.Resumes = false, s.resumesLocked()
+		st.CaptureRev++
+		out = PauseResult{Paused: true, CaptureRev: st.CaptureRev, Saved: err == nil, Resumes: st.Resumes}
+	})
+	s.checkPause() // sets the timer
+	return out
+}
+
+// resumeRecording runs on the loop, while paused with a session.
+func (s *Supervisor) resumeRecording(c Control) (PauseResult, *ipc.Error) {
+	s.mu.Lock()
+	set, sess := s.set.Clone(), s.sess
+	s.mu.Unlock()
+	set.Paused = false
+	// Not s.save: the end goes only once recording is sure to go on.
+	saved, err := s.d.Settings.Save(set)
+	if err != nil {
+		return PauseResult{}, ipc.E(ipc.CodeStorage, true)
+	}
+	s.mu.Lock()
+	if revoked := c.expired(); revoked != nil {
+		s.mu.Unlock()
+		s.rollback(saved.Rev)
+		return PauseResult{}, revoked
+	}
+	sess.Resume()
+	s.set = saved
+	s.mu.Unlock()
+	s.dropEnd()
+	s.clearUnsaved()
+	var out PauseResult
+	s.update(func(st *Status) {
+		st.Paused, st.Phase = false, Recording
+		st.Overdue = false
+		s.clearLastRunLocked(st)
+		st.CaptureRev++
+		out = PauseResult{Paused: false, CaptureRev: st.CaptureRev, Saved: true}
+	})
+	return out, nil
+}
+
+// markUnsaved records that settings.json is behind and schedules a retry.
+func (s *Supervisor) markUnsaved(mayBePause bool) {
 	s.mu.Lock()
 	was := s.unsaved
 	s.unsaved = true
 	s.mu.Unlock()
+	s.holdPause(mayBePause)
 	s.update(func(st *Status) { st.Settings = "unsaved" })
 	if !was {
 		s.after(s.d.T.SettingsRetry, event{kind: "settings-retry"})
@@ -181,15 +231,17 @@ func (s *Supervisor) clearUnsaved() {
 	was := s.unsaved
 	s.unsaved = false
 	s.mu.Unlock()
+	s.releasePause()
 	if was {
 		s.update(func(st *Status) { st.Settings = "ok" })
 	}
 }
 
-// retrySave runs every SettingsRetry while the preference is unsaved.
+// retrySave runs every SettingsRetry while the preference is unsaved, or the
+// run marker is still to be released.
 func (s *Supervisor) retrySave() {
 	s.mu.Lock()
-	if !s.unsaved {
+	if !s.unsaved && !s.holding {
 		s.mu.Unlock()
 		return
 	}
@@ -198,10 +250,16 @@ func (s *Supervisor) retrySave() {
 		s.after(s.d.T.SettingsRetry, event{kind: "settings-retry"})
 		return
 	}
+	if !s.unsaved {
+		s.mu.Unlock()
+		s.releasePause()
+		return
+	}
 	set := s.set.Clone()
 	s.mu.Unlock()
-	saved, err := s.d.Settings.Save(set)
+	saved, err := s.save(set)
 	if err != nil {
+		s.holdPause(false)
 		s.after(s.d.T.SettingsRetry, event{kind: "settings-retry"})
 		return
 	}
@@ -225,6 +283,7 @@ type Patch struct {
 	Categories *CategoryChange `json:"categories,omitempty"`
 	Category   *CategoryEdit   `json:"category,omitempty"`
 	Scope      *ScopePatch     `json:"scope,omitempty"`
+	Group      *GroupChange    `json:"group,omitempty"`
 	Change     *AppChange      `json:"change,omitempty"`
 	Apps       *[]AppPatch     `json:"apps,omitempty"`
 	Autostart  *bool           `json:"autostart,omitempty"`
@@ -260,6 +319,7 @@ func (c Control) SettingsUpdate(rev uint64, p Patch) (UpdateResult, *ipc.Error) 
 		ph, sess := s.st.Phase, s.sess
 		beforeSet := s.set.Clone()
 		set := beforeSet.Clone()
+		timed := s.end != nil
 		s.mu.Unlock()
 		if !in(ph, ConsentNeeded, Recording, Paused, ConfigError) {
 			return nil, ipc.Unavailable(ph)
@@ -282,17 +342,26 @@ func (c Control) SettingsUpdate(rev uint64, p Patch) (UpdateResult, *ipc.Error) 
 		}
 		if p.Change != nil {
 			before := slices.Clone(set.Apps)
-			if !p.Change.apply(&set) {
+			if !p.Change.apply(&set, c.sup.language()) {
 				return nil, ipc.E(ipc.CodeInvalid, false)
 			}
 			sameName := func(a, b settings.App) bool { return a.Name == b.Name }
 			reopen = p.Change.Action != "edit" || !slices.EqualFunc(before, set.Apps, sameName)
 		}
+		if p.Group != nil {
+			if !p.Group.apply(&set, c.sup.namesIndex()) {
+				return nil, ipc.E(ipc.CodeInvalid, false)
+			}
+			reopen = true
+		}
 		if p.Categories != nil && !p.Categories.apply(&set) {
 			return nil, ipc.E(ipc.CodeInvalid, false)
 		}
-		if p.Category != nil && !p.Category.apply(&set) {
-			return nil, ipc.E(ipc.CodeInvalid, false)
+		if p.Category != nil {
+			edit, ok := p.Category.inStoredWords(set, c.sup.language())
+			if !ok || !edit.apply(&set) {
+				return nil, ipc.E(ipc.CodeInvalid, false)
+			}
 		}
 		if p.Apps != nil {
 			// A legacy replace-all command must never erase an exclusion,
@@ -321,16 +390,26 @@ func (c Control) SettingsUpdate(rev uint64, p Patch) (UpdateResult, *ipc.Error) 
 		if err := set.Validate(); err != nil {
 			return nil, ipc.E(ipc.CodeInvalid, false)
 		}
-		guarded := ph == Recording && sess != nil && (p.Change != nil && p.Change.Action == "exclude" || p.Scope != nil && p.Scope.Mode == settings.Selected)
+		restricts := p.Change != nil && p.Change.Action == "exclude" || p.Group != nil && p.Group.Action == "exclude" ||
+			p.Scope != nil && p.Scope.Mode == settings.Selected
 		committed := false
-		if guarded {
+		switch {
+		case restricts && ph == Recording && sess != nil:
 			sess.Pause()
+			s.holdPause(true)
 			s.art.clear()
 			s.icons.bump()
 			s.prefetch.reset()
 			defer func() {
 				if !committed {
 					s.pauseOnEditFailure()
+				}
+			}()
+		case restricts && timed:
+			// This pause would go on into recording by itself.
+			defer func() {
+				if !committed {
+					s.endOnEditFailure()
 				}
 			}()
 		}
@@ -362,7 +441,8 @@ func (c Control) SettingsUpdate(rev uint64, p Patch) (UpdateResult, *ipc.Error) 
 			}
 			set.Autostart = *p.Autostart
 		}
-		saved, err := s.d.Settings.Save(set)
+		s.keepUncategorized(uncategorizedByHand(beforeSet, set, p))
+		saved, err := s.save(set)
 		if err != nil {
 			return nil, ipc.E(ipc.CodeStorage, true)
 		}
@@ -412,7 +492,7 @@ func (c Control) SettingsUpdate(rev uint64, p Patch) (UpdateResult, *ipc.Error) 
 
 func (s *Supervisor) clearLastRunLocked(st *Status) {
 	s.unclean = false
-	st.Unclean = false
+	st.Unclean, st.Held = false, false
 	if st.LastExit != nil && *st.LastExit != "ok" {
 		st.LastExit = nil
 		st.LastLost, st.LastUnconfirmed = 0, 0
@@ -431,8 +511,9 @@ func (c Control) DismissNotice(kind string, lost, unconfirmed int) (uint64, *ipc
 		s.mu.Lock()
 		ph, rev := s.st.Phase, s.st.StatusRev
 		settingsState, settled, w := s.st.Settings, s.st.Settled, s.st.Write
+		namesState, correctionsState := s.st.Names, s.st.Corrections
 		seenLost, seenUnc := s.st.SeenLost, s.st.SeenUnconfirmed
-		hasLast := s.st.Unclean || (s.st.LastExit != nil && *s.st.LastExit != "ok")
+		hasLast := s.st.Unclean || s.st.Held || (s.st.LastExit != nil && *s.st.LastExit != "ok")
 		s.mu.Unlock()
 		if in(ph, Starting, Standby, Stopping) {
 			return nil, ipc.Unavailable(ph)
@@ -443,6 +524,10 @@ func (c Control) DismissNotice(kind string, lost, unconfirmed int) (uint64, *ipc
 			changed = hasLast
 		case "reset":
 			changed = settingsState == "reset"
+		case "names":
+			changed = namesState != ""
+		case "corrections":
+			changed = correctionsState != ""
 		case "settled":
 			changed = settled != ""
 		case "write":
@@ -468,6 +553,10 @@ func (c Control) DismissNotice(kind string, lost, unconfirmed int) (uint64, *ipc
 				if st.Settings == "reset" {
 					st.Settings = "ok"
 				}
+			case "names":
+				st.Names = ""
+			case "corrections":
+				st.Corrections = ""
 			case "settled":
 				st.Settled = ""
 			case "write":
@@ -530,12 +619,13 @@ func (s *Supervisor) ReadDay(ctx context.Context, date string, zoneRev uint64) (
 	if e != nil {
 		return ReadResult{}, e
 	}
+	x := s.namesIndex()
 	d, v, catalog, e := r.day(ctx, date)
 	if e != nil {
 		return ReadResult{}, e
 	}
-	catalog.relabel(&d)
-	return ReadResult{ZoneRev: r.rev, DataRev: v, StoreGen: r.gen, Day: d}, nil
+	present(&d, x, catalog)
+	return ReadResult{ZoneRev: r.rev, DataRev: v, StoreGen: r.gen, Day: d, Corrected: correctedParts(d.Snapshot.Corrected, x, catalog)}, nil
 }
 
 func (s *Supervisor) readError(err error) *ipc.Error {
@@ -581,6 +671,8 @@ func (s *Supervisor) stopSequence() Result {
 			s.onRestarted(e)
 		case "closed":
 			s.onClosed(e)
+		case "swapped":
+			s.onSwapped(e)
 		}
 	}
 	s.mu.Lock()
@@ -635,17 +727,24 @@ func (s *Supervisor) stopSequence() Result {
 		release()
 		return res
 	}
-	if unsaved {
-		if _, err := s.d.Settings.Save(set); err == nil {
-			unsaved = false
-		}
+	if !unsaved {
+		s.releasePause() // one more try; the marker stays if the close is unproven
+	} else if _, err := s.save(set); err == nil {
+		unsaved = false
+		s.clearUnsaved()
+	} else {
+		s.holdPause(false)
 	}
-	le := s.exitRecord(res, unsaved)
+	s.mu.Lock()
+	pauseMissing := unsaved && s.holding
+	s.mu.Unlock()
+	le := s.exitRecord(res, pauseMissing)
 	s.exitMu.Lock()
 	leErr := s.d.State.WriteLastExit(le)
 	s.exitFinal = true
 	s.exitMu.Unlock()
-	if closed && leErr == nil && !unsaved {
+	// The record says whether a pause is missing, so the marker has done.
+	if closed && leErr == nil {
 		_ = s.d.State.ClearMarker()
 	}
 	s.d.Logf("exit code=%d reason=%s stalled=%v", res.Code, res.Reason, res.ReadStalled)

@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/settings"
 	"ohmytai/desktop/internal/strictjson"
 )
@@ -16,7 +18,7 @@ import (
 // the colour of either. What the numbers mean is up to the page; Pane is the
 // colour of the window before its page is there.
 type Look struct {
-	Mode  string `json:"mode"` // "sky" by the sun | "system" | "day" | "night"
+	Mode  string `json:"mode"` // "sky" by the sun | "system" | "day" | "dusk" | "night"
 	Day   Tint   `json:"day"`
 	Night Tint   `json:"night"`
 }
@@ -42,7 +44,7 @@ const (
 )
 
 func (l Look) valid() bool {
-	return slices.Contains([]string{"sky", "system", "day", "night"}, l.Mode) && l.Day.valid() && l.Night.valid()
+	return slices.Contains([]string{"sky", "system", "day", "dusk", "night"}, l.Mode) && l.Day.valid() && l.Night.valid()
 }
 
 func (t Tint) valid() bool {
@@ -78,13 +80,26 @@ func saveLook(path string, l Look) bool {
 	return err == nil && settings.WriteAtomic(path, append(b, '\n')) == nil
 }
 
-// address is where the window finds its page. The choice goes along so that
-// the page is right at its first paint. l may be nil.
-func (l *Look) address() string {
-	if l == nil {
-		return "/desktop.html"
+// address is where the window finds its page. The choice goes along, and the
+// language when it is not the page's own Chinese, so that the page is right at
+// its first paint. l may be nil.
+func (l *Look) address(in lang.Lang) string { return l.of("/desktop.html", in) }
+
+// panelAddress is the same for the tray panel's page.
+func (l *Look) panelAddress(in lang.Lang) string { return l.of("/flyout.html", in) }
+
+func (l *Look) of(page string, in lang.Lang) string {
+	var q []string
+	if l != nil {
+		q = append(q, fmt.Sprintf("look=%s.%d-%d.%d-%d", l.Mode, l.Day.Hue, l.Day.Rich, l.Night.Hue, l.Night.Rich))
 	}
-	return fmt.Sprintf("/desktop.html?look=%s.%d-%d.%d-%d", l.Mode, l.Day.Hue, l.Day.Rich, l.Night.Hue, l.Night.Rich)
+	if in != lang.ZH {
+		q = append(q, "lang="+in.String())
+	}
+	if len(q) == 0 {
+		return page
+	}
+	return page + "?" + strings.Join(q, "&")
 }
 
 // opensDark reports whether the window opens dark; system tells whether
@@ -94,7 +109,7 @@ func (l *Look) opensDark(now time.Time, system func() bool) bool {
 		switch l.Mode {
 		case "system":
 			return system()
-		case "day":
+		case "day", "dusk":
 			return false
 		case "night":
 			return true

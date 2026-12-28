@@ -26,9 +26,11 @@ import (
 	"ohmytai/backend/activity"
 	"ohmytai/backend/collector"
 	"ohmytai/backend/collector/observe"
+	"ohmytai/desktop/internal/appid"
 	"ohmytai/desktop/internal/bg"
 	"ohmytai/desktop/internal/ipc"
 	"ohmytai/desktop/internal/paths"
+	"ohmytai/desktop/internal/pause"
 	"ohmytai/desktop/internal/settings"
 	"ohmytai/desktop/internal/supervisor"
 	"ohmytai/desktop/internal/uilink"
@@ -99,6 +101,11 @@ func main() {
 	tz := flag.String("zone", "Asia/Shanghai", "host time zone")
 	seed := flag.Int("seed-consent-days", 0, "if >0 and no settings exist: consent given this many days ago with Editor and Chat")
 	settled := flag.String("settled", "", "settled notice kind (first or update)")
+	history := flag.String("history", "", "JSON file of records to put into the database first")
+	webHelper := flag.String("web-helper", "", "Linux build of cmd/browserhost: record websites from a real browser; the foreground is set with /bridge/front")
+	chromeProfile := flag.String("chrome-profile", "", "user data directory of the Chromium that stands for Chrome")
+	edgeProfile := flag.String("edge-profile", "", "the same for Edge")
+	system := flag.String("system-language", "zh-CN", "the display language of the Windows stood in for")
 	flag.Parse()
 	if *data == "" {
 		log.Fatal("-data is required")
@@ -115,10 +122,13 @@ func main() {
 			set.Consent = settings.Consent{Granted: true, At: time.Now().AddDate(0, 0, -*seed).UTC().Format(time.RFC3339), TextVersion: settings.ConsentTextVersion}
 			set.Paused = false
 			set.Apps = []settings.App{{Exe: "editor.exe", Name: "Editor", Category: "Work"}, {Exe: "chat.exe", Name: "Chat", Category: "Communication"}}
+			if *webHelper != "" {
+				set.Apps = append(set.Apps, settings.App{Exe: "chrome.exe", Name: "Browser"})
+			}
 			if err := paths.Ensure(layout, ""); err != nil {
 				log.Fatal(err)
 			}
-			// A synthetic, clean prior run. Missing exit evidence forces pause.
+			// A synthetic, clean prior run. Missing exit evidence counts as unproven.
 			if err := (settings.State{Dir: layout.State}).WriteLastExit(settings.LastExit{Reason: "ok", At: set.Consent.At}); err != nil {
 				log.Fatal(err)
 			}
@@ -127,19 +137,46 @@ func main() {
 			}
 		}
 	}
+	if *history != "" {
+		if err := paths.Ensure(layout, ""); err != nil {
+			log.Fatal(err)
+		}
+		if err := seedHistory(layout.DB, *history); err != nil {
+			log.Fatal(err)
+		}
+	}
 	samples := make(chan observe.Sample, 1<<16)
 	uiL, ctlL := ipc.NewMemListener(), ipc.NewMemListener()
 	hostCh := make(chan *bg.Host, 1)
 	spawned := make(chan struct{}, 8)
 	t := supervisor.DefaultTimings()
 	t.StandbyRetry = 2 * time.Second
+	front := &foreground{changed: make(chan struct{}, 1)}
+	var parts *bg.Web
+	inspect := inspectFixture
+	start := func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error) {
+		return collector.StartSource(ctx, st, &feed{in: samples, store: st, config: cfg}, cfg.Paused)
+	}
+	if *webHelper != "" {
+		parts, err = web(*data, *webHelper, profiles{"chrome": *chromeProfile, "edge": *edgeProfile})
+		if err != nil {
+			log.Fatal(err)
+		}
+		start = front.start
+		// A real browser has a real process number.
+		inspect = func(p appid.Process) (appid.Identity, appid.Locator) {
+			if p.Exe == "chrome.exe" {
+				return fixtures["Browser"].id, p.Locator
+			}
+			return inspectFixture(p)
+		}
+	}
 	go func() {
 		code := bg.Run(bg.Options{
 			Build: "devbridge", FromUser: true, Settled: *settled, Layout: &layout, Zone: zone.Fixed(loc),
-			Start: func(ctx context.Context, st *activity.Store, cfg collector.Config) (*collector.Session, error) {
-				return collector.StartSource(ctx, st, &feed{in: samples, store: st, config: cfg}, cfg.Paused)
-			},
-			Inspect:     inspectFixture,
+			Start:       start,
+			Web:         parts,
+			Inspect:     inspect,
 			ReadArtwork: artworkFixture,
 			Listen: func(kind string) (ipc.Listener, error) {
 				if kind == ipc.PipeUI {
@@ -149,10 +186,11 @@ func main() {
 			},
 			// The "window process" is this bridge's link: it connects once the
 			// background has started it, like --ui does.
-			Spawn:    func() (uiproc.Proc, error) { spawned <- struct{}{}; return &proc{exit: make(chan int, 1)}, nil },
-			WebView2: func() bool { return true },
-			Ready:    func(h *bg.Host) { hostCh <- h },
-			Timings:  t,
+			Spawn:          func() (uiproc.Proc, error) { spawned <- struct{}{}; return &proc{exit: make(chan int, 1)}, nil },
+			WebView2:       func() bool { return true },
+			SystemLanguage: func() string { return *system },
+			Ready:          func(h *bg.Host) { hostCh <- h },
+			Timings:        t,
 		})
 		log.Printf("background exited with code %d", code)
 		os.Exit(code)
@@ -185,7 +223,6 @@ func main() {
 
 	var tick uint64 = 1_000_000
 	var tickMu sync.Mutex
-	apps := fixtureChoices("Portable", "Editor", "Chat", "Preview")
 	var pick int
 	var pickMu sync.Mutex
 
@@ -212,6 +249,7 @@ func main() {
 	mux.HandleFunc("POST /bridge/start", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, false) })
 	mux.HandleFunc("POST /bridge/pick", func(w http.ResponseWriter, r *http.Request) {
 		pickMu.Lock()
+		apps := fixtureChoices(host.Sup.Status().Language, "Portable", "Editor", "Chat", "Preview")
 		a := apps[pick%len(apps)]
 		pick++
 		pickMu.Unlock()
@@ -222,9 +260,9 @@ func main() {
 		_ = json.NewDecoder(r.Body).Decode(&source)
 		switch source {
 		case "running":
-			writeJSON(w, fixtureChoices("Editor", "Chat", "Private", "Browser"))
+			writeJSON(w, fixtureChoices(host.Sup.Status().Language, "Editor", "Chat", "Private", "Browser"))
 		case "system":
-			writeJSON(w, fixtureChoices("Code", "WeChat", "Browser", "Settings", "Private", "One", "Two", "Preview"))
+			writeJSON(w, fixtureChoices(host.Sup.Status().Language, "Code", "WeChat", "Browser", "Settings", "Private", "One", "Two", "Preview"))
 		default:
 			http.Error(w, "invalid source", 400)
 		}
@@ -254,7 +292,63 @@ func main() {
 		lookMu.Lock()
 		look = append(look, q)
 		lookMu.Unlock()
-		writeJSON(w, true)
+		// Kept as the window keeps it, so that a backup holds it.
+		var file map[string]any
+		if json.Unmarshal(q, &file) == nil && file != nil {
+			file["version"] = 1
+			b, err := json.Marshal(file)
+			if err == nil {
+				err = os.WriteFile(layout.Look, b, 0o600)
+			}
+			writeJSON(w, err == nil)
+			return
+		}
+		writeJSON(w, false)
+	})
+	mux.HandleFunc("GET /bridge/saved-look", func(w http.ResponseWriter, r *http.Request) {
+		var file map[string]any
+		b, err := os.ReadFile(layout.Look)
+		if err != nil || json.Unmarshal(b, &file) != nil {
+			writeJSON(w, nil)
+			return
+		}
+		delete(file, "version")
+		writeJSON(w, file)
+	})
+	// The window's save and open dialogs: they pick what the test chose last,
+	// once, and nothing otherwise.
+	var chosen string
+	var chosenMu sync.Mutex
+	mux.HandleFunc("POST /bridge/choose", func(w http.ResponseWriter, r *http.Request) {
+		var path string
+		_ = json.NewDecoder(r.Body).Decode(&path)
+		chosenMu.Lock()
+		chosen = path
+		chosenMu.Unlock()
+		writeJSON(w, nil)
+	})
+	mux.HandleFunc("POST /bridge/data", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Ref    uilink.Ref        `json:"ref"`
+			Method string            `json:"method"`
+			Params map[string]string `json:"params"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		res, e := link.Picked(r.Context(), q.Method, q.Params, q.Ref, func() string {
+			chosenMu.Lock()
+			defer chosenMu.Unlock()
+			path := chosen
+			chosen = ""
+			return path
+		})
+		if res == nil && e == nil {
+			writeJSON(w, nil)
+			return
+		}
+		writeJSON(w, map[string]any{"epoch": q.Ref.Epoch, "generation": q.Ref.Generation, "result": res, "error": e})
 	})
 	mux.HandleFunc("GET /bridge/look", func(w http.ResponseWriter, r *http.Request) {
 		lookMu.Lock()
@@ -273,6 +367,7 @@ func main() {
 		writeJSON(w, key == "repo" || key == "releases")
 	})
 	// test controls
+	front.serve(mux)
 	mux.HandleFunc("POST /bridge/feed", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			App     string `json:"app"`
@@ -310,9 +405,17 @@ func main() {
 		}
 		writeJSON(w, nil)
 	})
+	panelRoutes(mux, h, writeJSON)
 	mux.HandleFunc("POST /bridge/tray-pause", func(w http.ResponseWriter, r *http.Request) {
+		var choice string
+		_ = json.NewDecoder(r.Body).Decode(&choice)
 		st := host.Sup.Status()
-		_, e := host.Sup.SetPaused(!st.Paused, st.CaptureRev)
+		var e *ipc.Error
+		if choice != "" {
+			_, e = host.Sup.PauseFor(pause.Choice(choice), st.CaptureRev)
+		} else {
+			_, e = host.Sup.SetPaused(!st.Paused, st.CaptureRev)
+		}
 		writeJSON(w, e)
 	})
 	mux.HandleFunc("POST /bridge/exit", func(w http.ResponseWriter, r *http.Request) { host.Sup.Stop(); writeJSON(w, nil) })
@@ -365,7 +468,7 @@ function stream() {
   es = new EventSource('/bridge/events');
   es.onmessage = (m) => {
     const x = JSON.parse(m.data);
-    const name = x.kind === 'evt' ? 'ohmytai:evt' : 'ohmytai:conn';
+    const name = 'ohmytai:' + x.kind;
     for (const cb of listeners.get(name) ?? []) cb({ name, data: x.data });
   };
 }
@@ -388,9 +491,16 @@ export const Call = {
       case 'Reconnect': return post('/bridge/reconnect');
       case 'Light': return post('/bridge/light', args);
       case 'SetLook': return post('/bridge/look', args[0]);
+      case 'SavedLook': return fetch('/bridge/saved-look').then((r) => r.json());
+      case 'Backup': return post('/bridge/data', { method: 'data.backup', ref: args[0] });
+      case 'ExportCSV': return post('/bridge/data', { method: 'data.export', params: { kind: args[0], from: args[1], to: args[2] }, ref: args[3] });
+      case 'ChooseBackup': return post('/bridge/data', { method: 'data.inspect', ref: args[0] });
       case 'About': return fetch('/bridge/about').then((r) => r.json());
       case 'OpenDataDir': return post('/bridge/open-data-dir');
       case 'OpenLink': return post('/bridge/open-link', args[0]);
+      case 'PanelDrawn': return post('/bridge/panel', { drawn: args[0] });
+      case 'PanelClose': return post('/bridge/panel', { close: true });
+      case 'PanelMain': return post('/bridge/panel', { main: true });
     }
     return Promise.reject(new Error('unknown method'));
   },

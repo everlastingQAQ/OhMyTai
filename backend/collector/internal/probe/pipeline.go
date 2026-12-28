@@ -19,8 +19,13 @@ type windowSink interface {
 }
 
 type Pipeline struct {
-	Media      Reader[bool]
-	Sites      Reader[native.Site]
+	Media  Reader[bool] // programs with media source IDs
+	Player Player       // programs without them, nil for none
+	Sites  Reader[native.Site]
+	// Website, when set, takes the place of Sites for the browsers that have
+	// the extension. Their site splits the browser's time and nothing else:
+	// no mode, and so no privacy decision, comes with it.
+	Website    Website
 	Check      func(string, string) Decision
 	Current    func(native.Key) bool
 	Fullscreen func(uintptr) bool
@@ -63,8 +68,12 @@ func ask[T any](ctx context.Context, frames <-chan native.Frame, w worker[T], j 
 func (p Pipeline) Run(ctx context.Context, frames <-chan native.Frame, sink observe.Sink) {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	media := start(ctx, &wg, p.Init, p.Media)
-	sites := start(ctx, &wg, p.Init, p.Sites)
+	media := start(ctx, &wg, p.Init, Reader[bool](videos{p.Media, p.Player}))
+	reader := p.Sites
+	if p.Website != nil {
+		reader = &websites{front: p.Website}
+	}
+	sites := start(ctx, &wg, p.Init, reader)
 	defer wg.Wait()
 	// The pump can close frames while a provider ignores cancellation.
 	// Finish the pending frame and every buffered submission first, then
@@ -107,10 +116,16 @@ func (p Pipeline) Run(ctx context.Context, frames <-chan native.Frame, sink obse
 		} else {
 			rule := p.Check(s.App, "")
 			j := native.Job{Target: f.Target, At: s.At, Gate: f.Gate, Current: p.Current}
-			if !rule.Invalid && !rule.Excluded && prog.Browser && prog.Site != nil {
+			extension := p.Website != nil && linked(prog.Executable)
+			if !rule.Invalid && !rule.Excluded && (extension || p.Website == nil && prog.Browser && prog.Site != nil) {
 				var site native.Site
 				site, pending = ask(ctx, frames, sites, j, siteBudget)
 				s.Mode = site.Mode
+				if extension {
+					// The same with a site and without, so that a second in
+					// which the site changes is still the browser's.
+					s.Browser, s.Mode = true, observe.Ordinary
+				}
 				if site.Mode == observe.Ordinary && site.Domain != "" {
 					checked := p.Check(s.App, site.Domain)
 					if !checked.Invalid {
@@ -121,10 +136,11 @@ func (p Pipeline) Run(ctx context.Context, frames <-chan native.Frame, sink obse
 			} else {
 				sites.reset()
 			}
+			sessions := len(prog.MediaIDs) > 0
 			if pending == nil && !rule.Invalid && !rule.Excluded && !rule.InputOnly &&
 				s.Mode != observe.Private && !(prog.Browser && rule.Restricted && s.Domain == "") &&
-				len(prog.MediaIDs) > 0 {
-				if p.Fullscreen != nil && p.Current(j.Key) {
+				(sessions || p.Player != nil && quiet(s)) {
+				if sessions && p.Fullscreen != nil && p.Current(j.Key) {
 					j.Fullscreen = p.Fullscreen(j.HWND)
 				}
 				s.Video, pending = ask(ctx, frames, media, j, frameBudget)

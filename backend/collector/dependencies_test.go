@@ -17,7 +17,7 @@ import (
 func TestModuleBoundaries(t *testing.T) {
 	const module = "ohmytai/backend/"
 	allowed := map[string][]string{
-		".":                  {"activity", "observe", "internal/native", "internal/com", "internal/desktop", "internal/media", "internal/site", "internal/probe", "internal/recording", "internal/timeline"},
+		".":                  {"activity", "observe", "internal/native", "internal/com", "internal/desktop", "internal/media", "internal/playback", "internal/site", "internal/probe", "internal/recording", "internal/timeline"},
 		"observe":            {},
 		"internal/native":    {"observe"},
 		"internal/desktop":   {"observe", "internal/native"},
@@ -25,8 +25,12 @@ func TestModuleBoundaries(t *testing.T) {
 		"internal/site":      {"observe", "internal/native", "internal/com"},
 		"internal/media":     {"internal/native", "internal/com"},
 		"internal/probe":     {"observe", "internal/native"},
+		"internal/playback":  {},
 		"internal/timeline":  {"observe"},
 		"internal/recording": {"activity", "observe", "internal/timeline"},
+		// A source for tests and the development bridge; no package of the
+		// collector may import it.
+		"simulate": {"activity", "collector", "observe", "internal/native", "internal/probe"},
 	}
 	for _, root := range []string{".", "../activity"} {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

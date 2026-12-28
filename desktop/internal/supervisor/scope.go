@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"ohmytai/desktop/internal/appid"
+	"ohmytai/desktop/internal/appnames"
+	"ohmytai/desktop/internal/lang"
 	"ohmytai/desktop/internal/settings"
 )
 
@@ -16,6 +18,62 @@ type AppChange struct {
 	Exe      string `json:"exe"`
 	Name     string `json:"name,omitempty"`
 	Category string `json:"category,omitempty"`
+}
+
+// GroupChange applies one rule change to recorded apps among the names merged
+// under Head, in one revision. Names without a row are not recorded any more.
+//
+// exclude is for every one of them: none is recorded after it. The others act
+// on the apps named in Only and no others, so what starts to be recorded is
+// what the page had named, whatever else was left out meanwhile. unexclude
+// takes an exclude back: those apps are recorded as they were before, and what
+// was never chosen is not chosen by it.
+type GroupChange struct {
+	Action string   `json:"action"` // exclude, restore, select or unexclude
+	Head   string   `json:"head"`
+	Only   []string `json:"only,omitempty"`
+}
+
+func (g GroupChange) apply(s *settings.Settings, x appnames.Index) bool {
+	if g.Action != "exclude" && g.Action != "restore" && g.Action != "select" && g.Action != "unexclude" ||
+		(g.Action == "exclude") != (len(g.Only) == 0) || x.Head(g.Head) != g.Head {
+		return false
+	}
+	members := map[string]bool{g.Head: true}
+	for _, key := range x.Merged(g.Head) {
+		members[key] = true
+	}
+	left := map[string]bool{}
+	for _, key := range g.Only {
+		if !members[key] || left[key] {
+			return false
+		}
+		left[key] = true
+	}
+	if g.Action == "unexclude" {
+		for i, a := range s.Apps {
+			if left[a.StorageKey()] && a.Policy == "Exclude" {
+				s.Apps[i].Policy = "Standard"
+				delete(left, a.StorageKey())
+			}
+		}
+		return len(left) == 0
+	}
+	changed := false
+	for _, a := range slices.Clone(s.Apps) {
+		excluded := a.Policy == "Exclude"
+		if !members[a.StorageKey()] || g.Action != "exclude" && !left[a.StorageKey()] ||
+			g.Action == "exclude" && excluded || g.Action == "restore" && !excluded ||
+			g.Action == "select" && (excluded || a.Source == "user") {
+			continue
+		}
+		// Every one has a row, so no name is made up.
+		if !(AppChange{Action: g.Action, ID: a.ID, Exe: a.Exe}).apply(s, lang.ZH) {
+			return false
+		}
+		changed = true
+	}
+	return changed
 }
 
 // CategoryChange moves many apps as one revision. No rule,
@@ -50,9 +108,10 @@ func (c CategoryChange) apply(s *settings.Settings) bool {
 	return len(wanted) == 0
 }
 
-// CategoryEdit adds, renames, recolours or removes one of the user's
-// categories. The page makes up the ID of a new one. Apps and At let it take
-// a removal back exactly.
+// CategoryEdit adds, renames, recolours, removes or restores one of the
+// user's categories. The page makes up the ID of a new one. "restore" takes a
+// removal back: the name is the one that was kept, and Apps and At put the
+// rest as it was.
 type CategoryEdit struct {
 	Action string   `json:"action"`
 	ID     string   `json:"id"`
@@ -67,7 +126,7 @@ func (c CategoryEdit) apply(s *settings.Settings) bool {
 	row := settings.Category{ID: c.ID, Name: c.Name, Colour: c.Colour}
 	// The caller validates names, colours and IDs with the whole candidate.
 	switch c.Action {
-	case "add":
+	case "add", "restore":
 		at := len(s.Categories)
 		if c.At != nil {
 			at = *c.At
@@ -105,7 +164,7 @@ type ScopePatch struct {
 
 func (p Patch) ValidShape() bool {
 	count := 0
-	for _, present := range []bool{p.Apps != nil, p.Autostart != nil, p.Scope != nil, p.Change != nil, p.Categories != nil, p.Category != nil} {
+	for _, present := range []bool{p.Apps != nil, p.Autostart != nil, p.Scope != nil, p.Change != nil, p.Categories != nil, p.Category != nil, p.Group != nil} {
 		if present {
 			count++
 		}
@@ -130,7 +189,8 @@ func (p ScopePatch) apply(s *settings.Settings) bool {
 	return true
 }
 
-func (c AppChange) apply(s *settings.Settings) bool {
+// `l` is the language of the name made up where none is given.
+func (c AppChange) apply(s *settings.Settings, l lang.Lang) bool {
 	if c.Action != "edit" && (c.Category != "" || c.Name != "" && c.Action != "exclude" && c.Action != "select") {
 		return false
 	}
@@ -183,7 +243,7 @@ func (c AppChange) apply(s *settings.Settings) bool {
 	if c.ID == "" || c.Action != "select" && c.Action != "exclude" || c.ID[0] != 'p' && appid.SharedHost(c.Exe) {
 		return false
 	}
-	name, category := appid.Suggest(c.Exe)
+	name, category := appid.Suggest(c.Exe, l)
 	category = s.Known(category)
 	if c.Name != "" {
 		if !settings.ValidName(c.Name) {
@@ -207,5 +267,17 @@ func (s *Supervisor) pauseOnEditFailure() {
 		st.Paused, st.Phase = true, Paused
 		st.CaptureRev++
 	})
-	s.markUnsaved()
+	s.markUnsaved(true)
+}
+
+// The same during a timed pause: it must not go on into recording under the
+// policy the edit meant to narrow. It has no end from here on, and the user is
+// told as after a restart that held a change.
+func (s *Supervisor) endOnEditFailure() {
+	s.dropEnd()
+	s.update(func(st *Status) {
+		st.Held, st.Resumes = true, ""
+		st.CaptureRev++
+	})
+	s.markUnsaved(true) // the next start takes no end from what is left on disk
 }

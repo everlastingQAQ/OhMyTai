@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"ohmytai/desktop/internal/lang"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,9 @@ func TestLookIsKeptOnlyWhenValid(t *testing.T) {
 		t.Fatal("a choice out of nothing")
 	}
 	edge := Look{Mode: "night", Day: Tint{Hue: 0, Rich: 0, Pane: "#000000"}, Night: Tint{Hue: 359, Rich: 150, Pane: "#FFffFF"}}
-	for _, l := range []Look{chosen(), edge} {
+	dusk := chosen()
+	dusk.Mode = "dusk"
+	for _, l := range []Look{chosen(), dusk, edge} {
 		if !saveLook(path, l) {
 			t.Fatal("refused", l)
 		}
@@ -27,7 +30,7 @@ func TestLookIsKeptOnlyWhenValid(t *testing.T) {
 		}
 	}
 	for _, spoil := range []func(*Look){
-		func(l *Look) { l.Mode = "" }, func(l *Look) { l.Mode = "Day" },
+		func(l *Look) { l.Mode = "" }, func(l *Look) { l.Mode = "Day" }, func(l *Look) { l.Mode = "noon" },
 		func(l *Look) { l.Day.Hue = 360 }, func(l *Look) { l.Night.Hue = -1 },
 		func(l *Look) { l.Day.Rich = 151 }, func(l *Look) { l.Night.Rich = -1 },
 		func(l *Look) { l.Day.Pane = "" }, func(l *Look) { l.Night.Pane = "#12345" },
@@ -45,7 +48,7 @@ func TestLookIsKeptOnlyWhenValid(t *testing.T) {
 	for _, bad := range []string{
 		"", "{", strings.Replace(string(good), `"version":1`, `"version":2`, 1), strings.Replace(string(good), `"version":1,`, ``, 1),
 		strings.Replace(string(good), `"mode"`, `"extra":0,"mode"`, 1), strings.Replace(string(good), `"hue":0,`, ``, 1),
-		strings.Replace(string(good), `"night"`, `"dusk"`, 1), string(good) + strings.Repeat(" ", lookLimit),
+		strings.Replace(string(good), `"night"`, `"noon"`, 1), string(good) + strings.Repeat(" ", lookLimit),
 	} {
 		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
@@ -63,11 +66,21 @@ func TestHowTheWindowOpens(t *testing.T) {
 	noon := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	midnight := noon.Add(12 * time.Hour)
 	var none *Look
-	if got := none.address(); got != "/desktop.html" {
+	if got := none.address(lang.ZH); got != "/desktop.html" {
 		t.Error(got)
 	}
+	if got := none.address(lang.EN); got != "/desktop.html?lang=en" {
+		t.Error(got)
+	}
+	if mine := chosen(); mine.panelAddress(lang.EN) != "/flyout.html?look=sky.222-100.160-80&lang=en" {
+		t.Error(mine.panelAddress(lang.EN))
+	}
 	l := chosen()
-	if got := l.address(); got != "/desktop.html?look=sky.222-100.160-80" {
+	if got := l.address(lang.ZH); got != "/desktop.html?look=sky.222-100.160-80" {
+		t.Error(got)
+	}
+	l.Mode = "dusk"
+	if got := l.address(lang.ZH); got != "/desktop.html?look=dusk.222-100.160-80" {
 		t.Error(got)
 	}
 	for _, c := range []struct {
@@ -84,6 +97,8 @@ func TestHowTheWindowOpens(t *testing.T) {
 		{"system", midnight, false, false, 0xa1, 0xb2, 0xc3},
 		{"day", midnight, true, false, 0xa1, 0xb2, 0xc3},
 		{"night", noon, false, true, 1, 2, 3},
+		{"dusk", noon, true, false, 0xa1, 0xb2, 0xc3},
+		{"dusk", midnight, true, false, 0xa1, 0xb2, 0xc3},
 	} {
 		var look *Look
 		if c.mode != "" {

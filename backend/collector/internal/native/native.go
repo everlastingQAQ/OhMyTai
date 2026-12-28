@@ -19,9 +19,22 @@ type Foreground struct {
 }
 type Lookup func(Foreground) string
 
+// Program puts a foreground to the host and returns its program, or nil when it
+// is not eligible. The parts are arguments so that none can be left out: the
+// executable name goes both to the host and, without media source IDs, into the
+// program, where it is all the player signal has to go on.
+func (l Lookup) Program(key Key, handle uintptr, executable string, image []uint16) *Program {
+	app := l(Foreground{Key: key, Handle: handle, Executable: executable, Image: image})
+	if app == "" {
+		return nil
+	}
+	return &Program{Executable: executable, App: app}
+}
+
 // Program maps a trusted executable basename to a registered display name.
-// MediaIDs are exact GSMTC source IDs. A missing mapping disables video for
-// this program. Browser must be set for every browser in the allowlist.
+// MediaIDs are exact GSMTC source IDs. Without them a configured program has
+// no video; a program resolved by identity uses the player signal instead.
+// Browser must be set for every browser in the allowlist.
 type Program struct {
 	Executable, App string
 	Browser         bool

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBook } from '../src/desktop/book.ts';
+import { createNames } from '../src/desktop/names.ts';
 import { nameError } from '../src/desktop/catalog.ts';
 import { Desktop, HostError, dateIn, disableWailsClientResize, type ConnInfo, type HostEvent, type Status, type Transport, type ZoneTable } from '../src/desktop/host.ts';
 import { banners } from '../src/desktop/panel.ts';
@@ -32,7 +33,7 @@ const status = (rev: number, extra: Partial<Status> = {}): Status => ({
 /** Keys the page may send, per method (T-F6: no titles, URLs, paths or pids). */
 const ALLOWED: Record<string, string[]> = {
   'status.get': [], 'zone.get': [], 'settings.get': [], 'apps.describe': ['rev', 'keys', 'cacheOnly'], 'ui.ready': [],
-  'day.read': ['date', 'zoneRev'], 'days.read': ['from', 'to', 'zoneRev'], 'capture.setPaused': ['paused', 'baseRev'], 'consent.grant': ['statusRev', 'textVersion'],
+  'day.read': ['date', 'zoneRev'], 'days.read': ['from', 'to', 'zoneRev'], 'capture.setPaused': ['paused', 'baseRev', 'for'], 'consent.grant': ['statusRev', 'textVersion'],
   'settings.update': ['rev', 'patch'], 'phase.retry': ['statusRev'], 'notice.dismiss': ['kind', 'lost', 'unconfirmed'],
 };
 
@@ -133,6 +134,22 @@ test('T-F7: a stale pause is refused and the promise fails; saved:false is kept 
   assert.deepEqual(f.log.filter(([m]) => m === 'capture.setPaused').map(([, p]) => p), [{ paused: true, baseRev: 6 }, { paused: false, baseRev: 5 }]);
 });
 
+test('a pause says how long only where it has an end; its end is told while paused', async () => {
+  const { f, d } = rig();
+  await d.resync();
+  f.handlers.set('capture.setPaused', (p) => ({ paused: (p as { paused: boolean }).paused, captureRev: 7, saved: true }));
+  const cap = d.source().capture!;
+  assert.equal(cap.timed, true);
+  await cap.setPaused(true, '30m');
+  await cap.setPaused(false, '1h');
+  await cap.setPaused(true);
+  assert.deepEqual(f.log.filter(([m]) => m === 'capture.setPaused').map(([, p]) => p), [{ paused: true, baseRev: 6, for: '30m' }, { paused: false, baseRev: 6 }, { paused: true, baseRev: 6 }]);
+  d.status = { ...d.status!, paused: true, resumes: '18:03' };
+  assert.equal(cap.resumes!(), '18:03');
+  d.status = { ...d.status!, paused: false };
+  assert.equal(cap.resumes!(), '', 'nothing is left of an end once recording');
+});
+
 test('day.read: retries busy, drops another zoneRev, rereads an answer older than a change once', async () => {
   const { f, d } = rig();
   await d.resync();
@@ -160,6 +177,34 @@ test('day.read: retries busy, drops another zoneRev, rereads an answer older tha
   await assert.rejects(d.readDay('2026-12-18'));
   assert.equal(f.log.filter(([m]) => m === 'zone.get').length, before + 1, 'zone_stale refreshes the table');
   for (const [m, p] of f.log) if (m === 'day.read') assert.deepEqual(Object.keys(p as object).sort(), ['date', 'zoneRev']);
+});
+
+test('a day carries the revision of the corrections it was read at, and is read again when that moves', async () => {
+  const { f, d, seen, setStatus } = rig();
+  setStatus(status(10, { correctionsRev: 4 }));
+  await d.resync();
+  const date = '2026-12-18', source = d.source();
+  let reads = 0, meanwhile = 0;
+  f.handlers.set('day.read', () => {
+    reads++;
+    if (meanwhile) { f.send('status.changed', status(20, { correctionsRev: meanwhile })); meanwhile = 0; }
+    return { zoneRev: 3, dataRev: 9, storeGen: 1, day: { Version: 2 }, corrected: [{ id: 1, start: 10, end: 20, app: '', was: 'Editor' }, { id: 2, start: 30, end: 40, app: 'x' }] };
+  });
+  const first = await d.readDay(date);
+  assert.deepEqual(source.corrections!(first), { rev: 4, taken: [{ id: 1, start: 10, end: 20, was: 'Editor' }] });
+  // A change anywhere: the days at hand are told of, to be read again. The old answer keeps its own revision.
+  const told = seen.length;
+  f.send('status.changed', status(11, { correctionsRev: 5 }));
+  assert.deepEqual(seen.slice(told), [[date]]);
+  assert.equal(source.corrections!(first)!.rev, 4);
+  f.send('status.changed', status(12, { correctionsRev: 5 }));
+  assert.equal(seen.length, told + 1, 'and only then');
+  // One that moves while the day is on its way: asked for once more.
+  reads = 0;
+  meanwhile = 6;
+  const second = await d.readDay('2026-12-17');
+  assert.equal(reads, 2);
+  assert.equal(source.corrections!(second)!.rev, 6);
 });
 
 test('days.read: asked for like a day; a change meanwhile does not refuse the answer, which says nothing about single days', async () => {
@@ -519,21 +564,42 @@ test('banners: one line per event and only finished events can be dismissed', ()
   const both = banners(conn, status(1, { phase: 'paused', paused: true, unclean: true, lastExit: 'source_failed', lastLost: 2, lastUnconfirmed: 1 }), false);
   assert.equal(both.length, 1);
   assert.equal(both[0]!.id, 'last');
-  assert.match(both[0]!.text, /上次运行时记录中断过.*确认丢了 2 秒.*1 秒还不确定.*现在先暂停着，没问题就点“继续”。/);
+  assert.match(both[0]!.text, /上次运行时记录中断过.*确认丢了 2 秒.*1 秒还不确定有没有存上。$/);
   assert.deepEqual(both[0]!.dismiss, { kind: 'last' });
 
   // Killed last run (no record) keeps unclean text alone.
   const killed = banners(conn, status(1, { phase: 'paused', paused: true, unclean: true, lastExit: null }), false);
   assert.equal(killed.length, 1);
   assert.equal(killed[0]!.id, 'unclean');
+  // The user's own pause is not put down to the crash.
+  assert.equal(killed[0]!.text, '上次没有正常退出。');
   assert.deepEqual(killed[0]!.dismiss, { kind: 'last' });
+
+  // Recording carried on by itself: say so, and ask for nothing.
+  const on = banners(conn, status(1, { phase: 'recording', paused: false, unclean: true, lastExit: null }), false);
+  assert.deepEqual(on.map((b) => [b.id, b.tone, b.text, b.action]), [['unclean', 'info', '上次没有正常退出，已自动继续记录。', undefined]]);
+  const after = banners(conn, status(1, { phase: 'recording', paused: false, unclean: true, lastExit: 'write_failed' }), false);
+  assert.equal(after[0]!.text, '上次运行时写入出过错。已自动继续记录。');
+  // Not recording: no claim that it is.
+  const broken = banners(conn, status(1, { phase: 'recovery_needed', paused: false, unclean: true, lastExit: null }), false);
+  assert.equal(broken[0]!.text, '上次没有正常退出。');
 
   // Bad last exit after resuming stays dismissible without the pause sentence.
   const afterResume = banners(conn, status(1, { phase: 'recording', paused: false, unclean: false, lastExit: 'write_failed' }), false);
   assert.equal(afterResume.length, 1);
   assert.equal(afterResume[0]!.id, 'last');
-  assert.doesNotMatch(afterResume[0]!.text, /现在先暂停着/);
+  assert.doesNotMatch(afterResume[0]!.text, /暂停|继续记录/);
   assert.deepEqual(afterResume[0]!.dismiss, { kind: 'last' });
+
+  // A change that was not saved is the reason given, and no crash is claimed.
+  const unsaved = '上次的设置没有保存成功，先暂停记录，确认后点“继续”。';
+  const held = banners(conn, status(1, { phase: 'paused', paused: true, held: true, unclean: false, lastExit: 'ok' }), false);
+  assert.deepEqual(held.map((b) => [b.text, b.tone, b.dismiss]), [[unsaved, 'warn', { kind: 'last' }]]);
+  // The retry of the save under it adds no second notice.
+  const still = banners(conn, status(1, { phase: 'paused', paused: true, held: true, settings: 'unsaved', unclean: false, lastExit: 'ok' }), false);
+  assert.deepEqual(still.map((b) => b.text), [unsaved]);
+  const alsoCrashed = banners(conn, status(1, { phase: 'paused', paused: true, held: true, unclean: true, lastExit: null }), false);
+  assert.deepEqual(alsoCrashed.map((b) => b.text), [unsaved]);
 
   // Reset and settled are dismissible (including on consent_needed).
   const reset = banners(conn, status(1, { phase: 'consent_needed', consent: false, paused: true, settings: 'reset' }), false);
@@ -606,7 +672,7 @@ test('book: splits fast cacheOnly batches (16) and slow live batches (2), priori
 
   await d.resync();
   const reg = new Registry(d);
-  const book = createBook(d, reg);
+  const book = createBook(d, reg, createNames(d, reg));
   await reg.load();
 
   // Seed cache hits for even indices 0..14 (in first 18 apps); odd indices miss cacheOnly and move to slow queue.

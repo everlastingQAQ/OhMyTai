@@ -1,7 +1,7 @@
 // Command ohmytai is the single Windows GUI exe with three entries:
 // no arguments (activate or become the background and open the window),
 // --background (login start) and --ui (the window, started by the
-// background). Only this package links both Wails and the backend.
+// background; with --panel, for the tray panel). Only this package links both Wails and the backend.
 package main
 
 import (
@@ -25,9 +25,8 @@ func main() {
 			winutil.Pump(func() { code = bg.Run(bg.Options{Build: launch.Build, FromUser: fromUser, Settled: launch.Settled}) })
 			return
 		},
-		UI: func() int {
-			return ui.Run(ui.Options{Build: launch.Build, Activate: func() int { c, _ := activate(); return c }})
-		},
+		UI:    func() int { return window(false) },
+		Panel: func() int { return window(true) },
 		IconHelper: func() (code int) {
 			winutil.Pump(func() { code = bg.RunIconHelper() })
 			return
@@ -35,9 +34,14 @@ func main() {
 		Activate: activate,
 	})
 	if code == launch.ExitUsage {
-		winutil.MessageBox("OhMyTai", "用法：OhMyTai.exe [--background]", winutil.MBOK|winutil.MBIconInfo)
+		launch.ShowUsage()
 	}
 	os.Exit(code)
+}
+
+// window runs the window process, for the main window or for the tray panel.
+func window(panel bool) int {
+	return ui.Run(ui.Options{Build: launch.Build, Panel: panel, Activate: func() int { c, _ := activate(); return c }})
 }
 
 func settle() (done bool, code int) {

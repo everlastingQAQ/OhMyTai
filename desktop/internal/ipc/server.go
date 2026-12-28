@@ -92,6 +92,8 @@ type pendingEvents struct {
 	status    json.RawMessage
 	resync    bool
 	focus     bool
+	focusAsk  uint64
+	panels    []json.RawMessage
 	exiting   bool
 }
 
@@ -462,8 +464,31 @@ func (c *ServerConn) PushStatus(v any) {
 func (c *ServerConn) PushResync() {
 	c.pushRaw((*pendingEvents).invalidate)
 }
-func (c *ServerConn) PushFocus()   { c.pushRaw(func(p *pendingEvents) { p.focus = true }) }
 func (c *ServerConn) PushExiting() { c.pushRaw(func(p *pendingEvents) { p.exiting = true }) }
+
+// maxPanels bounds what waits for a window that does not read.
+const maxPanels = 4
+
+type focusAsk struct {
+	Ask uint64 `json:"ask"`
+}
+
+// PushFocus asks the window to come forward. ask numbers the request among
+// those for the panel, so that a leaving window can say what it has seen.
+func (c *ServerConn) PushFocus(ask uint64) {
+	c.pushRaw(func(p *pendingEvents) { p.focus, p.focusAsk = true, max(p.focusAsk, ask) })
+}
+
+// PushPanel passes one request for the panel on as it is. Unlike the others
+// these do not merge: a second click means something else than the first.
+func (c *ServerConn) PushPanel(v json.RawMessage) {
+	c.pushRaw(func(p *pendingEvents) {
+		if len(p.panels) == maxPanels {
+			p.panels = p.panels[1:]
+		}
+		p.panels = append(p.panels, v)
+	})
+}
 
 // PendingDates is for tests: the coalesced date count.
 func (c *ServerConn) PendingDates() int {
@@ -560,7 +585,11 @@ func (c *ServerConn) next() ([]byte, bool) {
 		return evt("day.changed", d)
 	case p.focus:
 		p.focus = false
-		return evt("ui.focus", struct{}{})
+		return evt("ui.focus", focusAsk{p.focusAsk})
+	case len(p.panels) > 0:
+		v := p.panels[0]
+		p.panels = p.panels[1:]
+		return evt("ui.panel", v)
 	}
 	return nil, false
 }

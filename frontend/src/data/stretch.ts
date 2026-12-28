@@ -56,14 +56,30 @@ function settle(run: Node[]): Node[] {
   return out;
 }
 
+// In 时间轴 a browser is one thing, whatever sites were looked at in it: by `own.app`.
+
 /** The stretches of these uses, in order; a longer pause, or something else for as long, parts them. */
 export function stretches(uses: readonly Interval[]): Stretch[] {
   const runs: Node[][] = [];
   let last = -Infinity;
-  for (const { start, end, own: { merged: { key, kind, name } } } of uses) {
+  for (const { start, end, own: { app: { key, kind, name } } } of uses) {
     const seconds = end.t - start.t, node: Node = { start, end, seconds, parts: new Map([[key, { key, kind, name, seconds }]]) };
     if (start.t - last < PAUSE) runs[runs.length - 1]!.push(node); else runs.push([node]);
     last = end.t;
   }
   return runs.flatMap(settle).map((n) => ({ ...n, parts: [...n.parts.values()].sort((a, b) => b.seconds - a.seconds) }));
+}
+
+/**
+ * Neighbouring uses of one thing that no pause parts, each group one visit.
+ * What is brief stays its own here: nothing is taken into another's.
+ */
+export function visits(uses: readonly Interval[], of: (x: Interval) => { key: string } = (x) => x.own.app): Interval[][] {
+  const out: Interval[][] = [];
+  for (const x of uses) {
+    const last = out[out.length - 1], before = last?.[last.length - 1];
+    if (before && of(before).key === of(x).key && x.start.t - before.end.t < PAUSE) last!.push(x);
+    else out.push([x]);
+  }
+  return out;
 }

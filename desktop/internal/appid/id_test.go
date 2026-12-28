@@ -3,6 +3,8 @@ package appid
 import (
 	"strings"
 	"testing"
+
+	"ohmytai/desktop/internal/lang"
 )
 
 func TestStableAndWeakIdentities(t *testing.T) {
@@ -31,7 +33,7 @@ func TestStableAndWeakIdentities(t *testing.T) {
 		}
 	}
 	for _, test := range []struct{ exe, name, category string }{{"Code.exe", "Visual Studio Code", "Work"}, {"WECHAT.EXE", "微信", "Communication"}, {"portable.app.exe", "portable app", "Uncategorized"}, {"MyCode.exe", "MyCode", "Uncategorized"}} {
-		if n, c := Suggest(test.exe); n != test.name || c != test.category {
+		if n, c := Suggest(test.exe, lang.ZH); n != test.name || c != test.category {
 			t.Error(test, n, c)
 		}
 	}

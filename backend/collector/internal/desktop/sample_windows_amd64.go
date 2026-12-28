@@ -171,12 +171,11 @@ func target(programs map[string]*native.Program, lookup native.Lookup) native.Ta
 		if n >= uint32(len(buf)) {
 			return native.Target{}
 		}
-		app := lookup(native.Foreground{Key: native.Key{HWND: hwnd, PID: pid, Born: born}, Handle: uintptr(h), Executable: exe, Image: buf[:n+1]})
+		program = lookup.Program(native.Key{HWND: hwnd, PID: pid, Born: born}, uintptr(h), exe, buf[:n+1])
 		// The owner or session could have changed while resolving identity.
-		if locked, ok := sessionState(); !ok || locked || app == "" || started(h) != born {
+		if locked, ok := sessionState(); !ok || locked || program == nil || started(h) != born {
 			return native.Target{}
 		}
-		program = &native.Program{App: app}
 	}
 	check, ownerPID := owner()
 	if program == nil || check != hwnd || ownerPID != pid {
